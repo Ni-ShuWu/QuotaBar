@@ -21,8 +21,8 @@ struct Secret {
         if (!file.empty()) SecureZeroMemory(file.data(),file.size());
         if (!headers.empty()) SecureZeroMemory(headers.data(),headers.size()*sizeof(wchar_t));
     }
-    bool load() {
-        auto home = env(L"CODEX_HOME");
+    bool load(std::wstring home) {
+        if (home.empty()) home = env(L"CODEX_HOME");
         if (home.empty()) {
             home = env(L"USERPROFILE");
             if (home.empty()) return false;
@@ -55,10 +55,10 @@ struct Secret {
         return true;
     }
 };
-inline Usage fetch() {
+inline Usage fetch(const std::wstring& home) {
     using Http = std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
     Usage fail{{},{},L"连接失败，请检查网络后重试"};
-    Http session(WinHttpOpen(L"QuotaBar/0.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Http session(WinHttpOpen(L"QuotaBar/0.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         nullptr,nullptr,0),WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(),5000,5000,8000,10000)) return fail;
     Http host(WinHttpConnect(session.get(),L"chatgpt.com",443,0),WinHttpCloseHandle);
@@ -69,7 +69,7 @@ inline Usage fetch() {
     if (!req || !WinHttpSetOption(req.get(),WINHTTP_OPTION_DISABLE_FEATURE,&flags,sizeof flags)) return fail;
     {
         Secret auth;
-        if (!auth.load()) return {{},{},L"未找到有效登录，请运行 codex login"};
+        if (!auth.load(home)) return {{},{},L"未找到有效登录，请运行 codex login"};
         if (!WinHttpSendRequest(req.get(),auth.headers.c_str(),(DWORD)-1,nullptr,0,0,0)) return fail;
     }
     if (!WinHttpReceiveResponse(req.get(),nullptr)) return fail;
