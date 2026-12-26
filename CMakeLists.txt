@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.24)
+project(QuotaBar VERSION 0.1.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+include(FetchContent)
+FetchContent_Declare(json_src
+  URL https://codeload.github.com/ibireme/yyjson/tar.gz/refs/tags/0.12.0
+  URL_HASH SHA256=b16246f617b2a136c78d73e5e2647c6f1de1313e46678062985bdcf1f40bb75d
+  SOURCE_SUBDIR unused)
+FetchContent_MakeAvailable(json_src)
+add_library(parser STATIC "${json_src_SOURCE_DIR}/src/yyjson.c")
+target_include_directories(parser PUBLIC "${json_src_SOURCE_DIR}/src" src)
+target_compile_definitions(parser PUBLIC YYJSON_DISABLE_WRITER=1 YYJSON_DISABLE_FAST_FP_CONV=1)
+if(MSVC)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
+enable_testing()
+add_executable(quota_tests tests/quota.cpp)
+target_link_libraries(quota_tests PRIVATE parser)
+add_test(NAME offline COMMAND quota_tests)
+if(WIN32)
+  enable_language(RC)
+  FetchContent_Declare(micula_src
+    URL https://codeload.github.com/Tianming-Wu/micula/tar.gz/eb5178be9f9cd43712205cfc6320b6636bd18d1a
+    URL_HASH SHA256=b7ab6ac743ce6e868ae76f111c3f660b767ea835b12228b266ca4c781616ed23
+    SOURCE_SUBDIR unused)
+  FetchContent_MakeAvailable(micula_src)
+  add_executable(QuotaBar WIN32 src/main.cpp app.rc)
+  target_include_directories(QuotaBar PRIVATE "${micula_src_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(QuotaBar PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  target_link_libraries(QuotaBar PRIVATE parser winhttp d2d1 d3d11 dcomp dwmapi dwrite dxgi
+    gdi32 imm32 ole32 oleaut32 shell32 windowscodecs uuid advapi32)
+  if(MSVC)
+    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Gy;/Gw;/GL>")
+    target_link_options(QuotaBar PRIVATE /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO)
+  elseif(MINGW)
+    target_compile_options(parser PRIVATE -Oz -flto)
+    target_link_options(quota_tests PRIVATE -flto -static)
+    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Oz;-flto>")
+    target_link_options(QuotaBar PRIVATE -flto -static -municode -s -Wl,--gc-sections,--no-insert-timestamp)
+  endif()
+endif()

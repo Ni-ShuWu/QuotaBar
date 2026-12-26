@@ -1,0 +1,93 @@
+#pragma once
+#include "quota.h"
+#include <windows.h>
+#include <winhttp.h>
+#include <ctime>
+#include <vector>
+namespace qb {
+inline std::wstring env(const wchar_t* name) {
+    DWORD n = GetEnvironmentVariableW(name,nullptr,0);
+    if (!n) return {};
+    std::wstring s(n,0);
+    DWORD copied = GetEnvironmentVariableW(name,s.data(),n);
+    if (copied >= n) return {};
+    s.resize(copied);
+    return s;
+}
+struct Secret {
+    std::wstring headers;
+    std::vector<char> file;
+    ~Secret() {
+        if (!file.empty()) SecureZeroMemory(file.data(),file.size());
+        if (!headers.empty()) SecureZeroMemory(headers.data(),headers.size()*sizeof(wchar_t));
+    }
+    bool load() {
+        auto home = env(L"CODEX_HOME");
+        if (home.empty()) {
+            home = env(L"USERPROFILE");
+            if (home.empty()) return false;
+            home += L"\\.codex";
+        }
+        file.resize(1024*1024 + 1 + YYJSON_PADDING_SIZE);
+        HANDLE h = CreateFileW((home+L"\\auth.json").c_str(), GENERIC_READ,
+            FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        DWORD n=0;
+        bool ok=ReadFile(h,file.data(),1024*1024+1,&n,nullptr);
+        CloseHandle(h);
+        if (!ok || !n || n > 1024*1024) return false;
+        Doc doc(yyjson_read_opts(file.data(),n,YYJSON_READ_INSITU,nullptr,nullptr),yyjson_doc_free);
+        auto tokens=yyjson_obj_get(yyjson_doc_get_root(doc.get()),"tokens");
+        auto get=[&](const char* key) {
+            auto v=yyjson_obj_get(tokens,key);
+            return yyjson_is_str(v) ? std::string_view(yyjson_get_str(v),yyjson_get_len(v)) : std::string_view{};
+        };
+        auto token=get("access_token"), id=get("account_id");
+        if (!headerSafe(token) || (!id.empty() && !headerSafe(id))) return false;
+        headers.reserve(token.size()+id.size()+100);
+        headers=L"Authorization: Bearer ";
+        headers.append(token.begin(),token.end());
+        if (!id.empty()) {
+            headers+=L"\r\nChatGPT-Account-Id: ";
+            headers.append(id.begin(),id.end());
+        }
+        headers+=L"\r\nAccept: application/json\r\n";
+        return true;
+    }
+};
+inline Usage fetch() {
+    using Http = std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
+    Usage fail{{},{},L"连接失败，请检查网络后重试"};
+    Http session(WinHttpOpen(L"QuotaBar/0.1",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        nullptr,nullptr,0),WinHttpCloseHandle);
+    if (!session || !WinHttpSetTimeouts(session.get(),5000,5000,8000,10000)) return fail;
+    Http host(WinHttpConnect(session.get(),L"chatgpt.com",443,0),WinHttpCloseHandle);
+    if (!host) return fail;
+    Http req(WinHttpOpenRequest(host.get(),L"GET",L"/backend-api/wham/usage",
+        nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
+    DWORD flags=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES;
+    if (!req || !WinHttpSetOption(req.get(),WINHTTP_OPTION_DISABLE_FEATURE,&flags,sizeof flags)) return fail;
+    {
+        Secret auth;
+        if (!auth.load()) return {{},{},L"未找到有效登录，请运行 codex login"};
+        if (!WinHttpSendRequest(req.get(),auth.headers.c_str(),(DWORD)-1,nullptr,0,0,0)) return fail;
+    }
+    if (!WinHttpReceiveResponse(req.get(),nullptr)) return fail;
+    DWORD code=0, size=sizeof code;
+    if (!WinHttpQueryHeaders(req.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
+                            nullptr,&code,&size,nullptr)) return fail;
+    if (code==401) return {{},{},L"登录已过期，请在 Codex 中重新登录"};
+    if (code==403) return {{},{},L"访问受限 (403)，请检查账号或网络"};
+    if (code==429) return {{},{},L"请求过于频繁，请稍后再试"};
+    if (code!=200) return {{},{},L"暂时无法获取额度，请稍后重试"};
+    std::string body;
+    char buf[8192];
+    for (;;) {
+        DWORD n=0;
+        if (!WinHttpReadData(req.get(),buf,sizeof buf,&n)) return fail;
+        if (!n) return decode(body,std::time(nullptr));
+        if (body.size()+n>1024*1024) return fail;
+        body.append(buf,n);
+    }
+}
+}
