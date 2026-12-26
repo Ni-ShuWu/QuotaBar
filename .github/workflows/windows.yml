@@ -1,0 +1,34 @@
+name: Windows
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config MinSizeRel --parallel
+      - run: ctest --test-dir build -C MinSizeRel --output-on-failure
+      - name: Verify size and run offline demo
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/MinSizeRel/QuotaBar.exe
+          Write-Host "$($exe.Length) bytes"
+          Get-FileHash $exe.FullName
+          if ($exe.Length -ge 1000000) { throw "Over budget" }
+          $app = Start-Process $exe.FullName -ArgumentList '--demo' -PassThru
+          try {
+            Start-Sleep 4
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle) { throw "Demo did not open" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaBar-x64
+          path: build/MinSizeRel/QuotaBar.exe
+          if-no-files-found: error
