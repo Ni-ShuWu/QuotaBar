@@ -1,21 +1,32 @@
 # QuotaBar
 
-Windows 11 原生多账号额度面板，支持 Codex 和 Google Antigravity。C++20 + Micula，单个 x64 EXE，目标小于 1,000,000 字节。无需 WebView2、WSL 或 .NET。Antigravity 可读取本机 Context Viewer 账号池，CLI 模式另需官方 agy.exe。
+Windows 和 Linux 的多账号托盘额度面板。支持 Codex、Google Antigravity 和 16 个在线查询入口，也可以读取 CodexBar 的本地 JSON 报告。
 
-## 账号总览
+- Windows 11 使用 C++20 和 Micula，单个 x64 EXE，目标小于 1,000,000 字节。无需 WebView2、WSL 或 .NET。可读取本机 Context Viewer 账号池，Antigravity CLI 模式另需官方 agy.exe。
+- [Linux 安装、托盘与编译](docs/linux.md) 使用 Qt 6，提供 Ubuntu 24.04 x86_64 压缩包。支持 Codex 多目录、当前 agy 和 Claude Code 登录、环境变量及本地报告。无托盘环境会打开窗口。
+
+## 更多平台
+
+选择「更多平台」添加 Claude、GitHub Copilot、Kimi Code、Z.ai / 智谱、MiniMax、DeepSeek、OpenRouter、Moonshot、SiliconFlow、Cline Pass 或 OpenCode Go。16 个入口包含地区和查询方式的不同选项，详见[服务列表和凭据说明](docs/services.md)。窗口、余额和预算按服务实际返回的字段显示。
+
+Windows 顶栏第三项会变为选中的平台，再点一次可以切换平台、账号或继续添加。直接输入的密钥保存在 Windows 凭据管理器中，移除对应账号时一并删除。也可以指定从环境变量读取，Claude 支持只读本机 Claude Code 登录文件。注册表仅保存服务标识、别名及凭据引用。
+
+[连接 CodexBar 报告](docs/codexbar.md) 可显示上游其他平台的快照。Windows 会检查本地文件更新，Linux 刷新时重读。报告需要单独导出，断开连接会保留源文件。
+
+## Windows 账号总览
 
 - 正常启动后常驻 Windows 通知区域。左键点击托盘图标展开额度面板，面板紧贴任务栏边缘，再次点击、点击面板外或按 Esc 收起。图标可能在任务栏的「显示隐藏的图标」里，可拖到托盘常显区域。
-- 点击顶部图标或按左右方向键切换 Codex、Antigravity 和「总览」。同一服务添加多个账号后，点击账号名切换。总览可同时比较全部账号和模型组。每五分钟独立更新，单个账号失败不影响其他账号。点击更新时间、按 F5 或右键托盘选择「立即刷新」均可立即查询。
+- 点击顶部图标或按左右方向键切换 Codex、Antigravity、其他平台和「总览」。同一服务添加多个账号后，点击账号名切换。总览可同时比较全部账号和模型组。每五分钟独立更新，单个账号失败不影响其他账号。点击更新时间、按 F5 或右键托盘选择「立即刷新」均可立即查询。
 - 「添加账号」跟随当前标签页，设置菜单和托盘菜单也沿用当前选择。Codex 页直接打开登录目录选择器，移除过默认账号后也可在设置中恢复。Antigravity 页仅显示本机登录、新建独立账号和导入已有目录。总览页按服务分组显示全部入口。
 - 账号切换、添加和移除、设置及托盘右键菜单均跟随面板主题。默认浅色，可在「设置」里勾选「跟随系统深浅色」。菜单打开时可用方向键浏览，Enter 选择，Esc 逐级返回。
 - 展开、收起、切换服务和更新额度时会平滑过渡。动画跟随 Windows「设置 → 辅助功能 → 视觉效果 → 动画效果」，关闭后直接显示最终状态。
 - 总览使用顶部同款图标区分服务，绿色「使用中」表示 Context Viewer 当前登录的账号。Antigravity 各模型的 5 小时和每周额度按列对齐。
 - 「设置 → 隐藏 Claude 额度」默认关闭。开启后对所有 Antigravity 账号生效，隐藏 Claude 及与 GPT 共用的额度组，独立 GPT 组仍显示。详情、总览、顶部和托盘摘要同步更新，不改变额度采集和本地快照。
-- 托盘图标显示所选账号各可见模型组中每个周期剩余最少的额度。有两个周期时上方是 5 小时、下方是每周，只有一个周期时仅显示一条。总览下优先显示当前 Codex 账号。悬停查看各账号的周期摘要，过长会截断。0% 仍是有效数据。
+- Codex 和 Antigravity 的托盘图标显示所选账号各可见模型组中每个周期剩余最少的额度。有两个周期时上方是 5 小时、下方是每周，只有一个周期时仅显示一条。其他平台优先展示前两个有效百分比。总览下优先显示当前 Codex 账号。悬停查看各账号的周期摘要，过长会截断。0% 仍是有效数据。
 - 「设置」或托盘右键菜单可移除账号、切换剩余量与已用量、切换倒计时与本地重置时间。每周窗口经过至少 3% 且重置时间有效时，显示已用百分比与本周已过时间百分比之差。按七天均匀消耗估算，不采集用量历史。
 - 「用量仪表盘」和「服务状态」通过默认浏览器打开相应网站，使用浏览器自身的登录状态。不会把所选账号的凭据传给浏览器。
-- `QuotaBar.exe --demo` 会展开一次面板，使用两组 Codex 和两组 Antigravity 模拟数据，其中首个账号只有周额度。不读取登录文件、不启动 CLI、不联网。
-- 「移除」仅移除监控记录，不注销或删除登录文件。注册表 HKCU\Software\QuotaBar 的 Profiles 保存目录、CLI 位置与各账号的数据源，Display 保存显示偏好。名称取自目录名，同一服务请用不同名称。账号按登录目录区分，无法检测不同目录是否登录了相同账号。
+- `QuotaBar.exe --demo` 会展开一次面板，使用两组 Codex 、两组 Antigravity 以及 Claude 和 DeepSeek 模拟数据，其中首个账号只有周额度。不读取登录文件、不启动 CLI、不联网。
+- 「移除」对登录目录仅移除监控记录，不注销或删除登录文件。注册表 HKCU\Software\QuotaBar 的 Profiles 保存目录、CLI 位置与各账号的数据源，Display 保存显示偏好。名称取自目录名，同一服务请用不同名称。账号按登录目录区分，无法检测不同目录是否登录了相同账号。
 
 菜单布局和交互参考 [CodexBar](https://github.com/steipete/CodexBar)，服务图标取自其 MIT 许可资源，见 [NOTICE.txt](NOTICE.txt)。
 
@@ -83,4 +94,4 @@ ctest --test-dir build -C MinSizeRel --output-on-failure
 (Get-Item build/MinSizeRel/QuotaBar.exe).Length
 ~~~
 
-非 Windows 主机也可用 CMake 构建并运行离线解析测试。Windows 交叉编译可使用 LLVM-MinGW UCRT，指定目标系统 Windows 和 x86_64-w64-mingw32 的 clang、clang++、windres。
+Linux 只运行解析器测试可指定 `-DQUOTABAR_BUILD_LINUX=OFF`。Windows 交叉编译可使用 LLVM-MinGW UCRT，指定目标系统 Windows 和 x86_64-w64-mingw32 的 clang、clang++、windres。

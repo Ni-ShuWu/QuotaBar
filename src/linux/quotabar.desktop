@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=QuotaBar
+Comment=Check AI usage limits and account balances
+Comment[zh_CN]=查看 AI 服务额度和账号余额
+Exec=quotabar
+Icon=quotabar
+Terminal=false
+Categories=Utility;
+StartupNotify=false
