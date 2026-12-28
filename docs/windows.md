@@ -1,10 +1,12 @@
 # QuotaBar for Windows
 
-QuotaBar 在 Windows 11 x64 上使用 C++20 和 Micula。便携版只有一个 `QuotaBar.exe`，无需 WebView2、WSL 或 .NET。使用 Antigravity CLI 查询时还需安装官方 `agy.exe`。
+QuotaBar 在 Windows 11 x64 上使用 C++20 和 Micula。便携版只有一个可执行文件，无需 WebView2、WSL 或 .NET。使用 Antigravity CLI 查询时还需安装官方 `agy.exe`。
 
 ## 启动与托盘
 
-从 [Windows 构建记录](https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml?query=branch%3Amain) 选择一次成功的运行，下载 **QuotaBar-x64** 并解压。将 `QuotaBar.exe` 放在固定目录后运行。首次使用可在该目录打开 PowerShell，先试离线演示。
+打开[最新正式版](https://github.com/Pimeng/QuotaBar/releases/latest)，在 **Assets** 中下载以 `-windows-x64.exe` 结尾的文件，保存到固定目录后双击运行。要试用尚未发布的改动，请参阅[开发版下载](../README.md#开发版下载)。
+
+如需先看离线演示，可将文件重命名为 `QuotaBar.exe`，在该目录打开 PowerShell 运行以下命令。
 
 ```powershell
 .\QuotaBar.exe --demo

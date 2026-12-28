@@ -12,7 +12,9 @@
 </p>
 
 <p align="center">
+  <strong><a href="https://github.com/Pimeng/QuotaBar/releases/latest">下载最新正式版</a></strong> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#开发版下载">开发版下载</a> ·
   <a href="docs/windows.md">Windows 指南</a> ·
   <a href="docs/linux.md">Linux 指南</a> ·
   <a href="docs/services.md">支持的服务</a> ·
@@ -28,16 +30,22 @@
 
 ## 快速开始
 
-登录 GitHub，打开下表中对应的构建记录，选择 `main` 上最近一次成功的运行，在 **Artifacts** 中下载压缩包。
+打开 **[最新正式版（Release）](https://github.com/Pimeng/QuotaBar/releases/latest)**，在 **Assets** 中按平台选择文件，无需登录 GitHub。
 
-| 平台 | 构建产物 | 启动方式 |
+| 平台 | 文件名后缀 | 启动方式 |
 | --- | --- | --- |
-| [Windows 11 x64](https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml?query=branch%3Amain) | `QuotaBar-x64` | 解压后运行 `QuotaBar.exe`，无需安装 |
-| [Linux x86_64](https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml?query=branch%3Amain) | `QuotaBar-linux-x86_64` | [安装 Qt 6 运行库](docs/linux.md#先试效果)，解开 ZIP 内的 `.tar.gz`，运行 `./QuotaBar/bin/quotabar` |
+| Windows 11 x64 | `-windows-x64.exe` | 下载后双击运行，无需安装 |
+| Linux x86_64 | `-linux-x86_64.tar.gz` | [安装 Qt 6 运行库](docs/linux.md#先试效果)，解压后运行 `./QuotaBar/bin/quotabar` |
 
-**想先看看界面？** 在 Windows 上运行 `.\QuotaBar.exe --demo`，在 Linux 上运行 `./QuotaBar/bin/quotabar --demo`。演示使用模拟数据，不读取登录文件，也不联网。
+**想先看看界面？** 启动时加上 `--demo` 即可离线预览。演示使用模拟数据，不读取登录文件，也不联网。详见 [Windows 示例](docs/windows.md#启动与托盘)和 [Linux 示例](docs/linux.md#先试效果)。
 
 正常启动后，左键点击托盘图标展开面板，右键打开快捷菜单。点击账号名切换账号，打开「总览」比较不同账号的额度。在线账号默认每 5 分钟刷新一次，也可以按 <kbd>F5</kbd> 手动刷新。Linux 桌面没有系统托盘时会显示独立窗口。
+
+### 开发版下载
+
+想试用尚未发布的改动，可以登录 GitHub，打开 [Windows Actions](https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml?query=branch%3Amain) 或 [Linux Actions](https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml?query=branch%3Amain)，选择 `main` 分支最近一次成功的构建。
+
+在 **Artifacts** 中下载 `QuotaBar-x64` 或 `QuotaBar-linux-x86_64`，先解压 ZIP。Windows 可直接运行其中的 `QuotaBar.exe`，Linux 还需解压其中的 `.tar.gz`。
 
 ## 连接账号
 

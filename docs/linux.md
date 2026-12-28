@@ -1,6 +1,6 @@
 # QuotaBar for Linux
 
-Linux 版使用 Qt 6 托盘，和 Windows 版共用 C++ 额度解析器。GitHub Actions 的 Linux 构建提供 Ubuntu 24.04 x86_64 的压缩包，依赖系统 Qt。其他发行版可从源码编译。
+Linux 版使用 Qt 6 托盘，和 Windows 版共用 C++ 额度解析器。发行包在 Ubuntu 24.04 x86_64 上构建，依赖系统 Qt。其他发行版可从源码编译。
 
 <p align="center">
   <img src="screenshots/linux-codex.png" width="310" alt="Linux 版 Codex 离线演示，显示每周额度、费用和 Token 统计">
@@ -8,7 +8,9 @@ Linux 版使用 Qt 6 托盘，和 Windows 版共用 C++ 额度解析器。GitHub
 
 ## 先试效果
 
-在 [Linux 构建记录](https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml?query=branch%3Amain) 选择一次成功的运行，下载 **QuotaBar-linux-x86_64** 并解压 ZIP。在 Ubuntu 24.04 上进入包含 `tar.gz` 的目录运行以下命令。
+打开[最新正式版](https://github.com/Pimeng/QuotaBar/releases/latest)，在 **Assets** 中下载以 `-linux-x86_64.tar.gz` 结尾的文件。要试用尚未发布的改动，请参阅[开发版下载](../README.md#开发版下载)。
+
+在 Ubuntu 24.04 上，将压缩包保存为 `QuotaBar-linux-x86_64.tar.gz`，进入下载目录运行以下命令。
 
 ```sh
 sudo apt install libqt6widgets6 libqt6network6 libqt6svg6 qt6-qpa-plugins ca-certificates fonts-noto-cjk
