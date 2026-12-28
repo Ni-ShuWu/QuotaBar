@@ -1,5 +1,9 @@
 #include "data.h"
+#include "usage_ui.h"
+#include "demo_cost.h"
 #include <QtCore/QSettings>
+#include <QtCore/QThreadPool>
+#include <QtGui/QActionGroup>
 #include <QtGui/QPainter>
 #include <QtGui/QScreen>
 #include <QtGui/QShortcut>
@@ -21,13 +25,14 @@ struct Account {
     Source source;
     Rows rows;
     qb::Groups groups;
+    QByteArray identity;
+    qb::PaceHistory history;
+    std::shared_ptr<qb::CostScanner> scanner;
+    std::optional<qb::CostSummary> costs;
+    bool scanning=false;
     bool busy=false;
     QTime last;
 };
-
-QString pct(double n) {
-    return QString::number(n,'f',std::round(n)==n?0:1)+"%";
-}
 
 QIcon meterIcon(double percent) {
     QPixmap pix(64,64);
@@ -50,6 +55,8 @@ QIcon meterIcon(double percent) {
 
 class Panel final:public QWidget {
     bool demo,docked,dark=false,used=false,hideClaude=false;
+    bool localCosts=true,hover=false;
+    int workdays=0;
     QNetworkAccessManager api;
     QSettings settings;
     QSystemTrayIcon tray;
@@ -57,20 +64,29 @@ class Panel final:public QWidget {
     QComboBox picker;
     QScrollArea scroll;
     QLabel hint;
-    QTimer timer;
+    QTimer timer,minute;
+    QPoint anchor;
     std::vector<std::shared_ptr<Account>> accounts;
+    QThreadPool pool;
 
     void save() {
         if (demo) return;
         settings.setValue("dark",dark);
         settings.setValue("used",used);
         settings.setValue("hideClaude",hideClaude);
+        settings.setValue("localCosts",localCosts);
+        settings.setValue("highlightOnHover",hover);
+        settings.setValue("workdays",workdays);
         settings.remove("accounts");
         settings.beginWriteArray("accounts",int(accounts.size()));
         for (int i=0;i<int(accounts.size());++i) {
             settings.setArrayIndex(i);
             settings.setValue("service",accounts[i]->source.key);
             settings.setValue("file",accounts[i]->source.path);
+            if (accounts[i]->source.key=="codex" && !accounts[i]->identity.isEmpty()) {
+                settings.setValue("identity",accounts[i]->identity);
+                settings.setValue("pace",QByteArray::fromStdString(accounts[i]->history.encode()));
+            }
         }
         settings.endArray();
         settings.sync();
@@ -96,16 +112,27 @@ class Panel final:public QWidget {
         if (demo) {
             append({"codex",{}});
             append({"antigravity",{}});
+            picker.setCurrentIndex(1);
+            dark=true;
             return;
         }
         dark=settings.value("dark",palette().window().color().lightness()<128).toBool();
         used=settings.value("used",false).toBool();
         hideClaude=settings.value("hideClaude",false).toBool();
+        localCosts=settings.value("localCosts",true).toBool();
+        hover=settings.value("highlightOnHover",false).toBool();
+        workdays=settings.value("workdays",0).toInt();
+        if (workdays<4 || workdays>7) workdays=0;
         bool first=!settings.contains("accounts/size");
         int count=std::clamp(settings.beginReadArray("accounts"),0,256);
         for (int i=0;i<count;++i) {
             settings.setArrayIndex(i);
+            auto prior=accounts.size();
             append({settings.value("service").toString(),settings.value("file").toString()});
+            if (accounts.size()>prior && accounts.back()->source.key=="codex") {
+                accounts.back()->identity=settings.value("identity").toByteArray();
+                accounts.back()->history.decode(view(settings.value("pace").toByteArray()));
+            }
         }
         settings.endArray();
         if (first) append({"codex",{}});
@@ -115,24 +142,26 @@ class Panel final:public QWidget {
         const char* ink=dark?"#f4f4ff":"#242643";
         const char* dim=dark?"#c1c0d6":"#575b76";
         const char* raised=dark?"#393956":"#ffffff";
-        const char* track=dark?"#575674":"#d1d7eb";
         const char* style=R"(
             QWidget { background:%1; color:%2; font-size:13px; }
-            QLabel[role=title] { font-size:14px; font-weight:600; }
+            QLabel[role=title] { font-size:15px; font-weight:600; }
+            QLabel[role=figure] { font-size:16px; font-weight:700; }
+            QLabel[role=metric] { font-size:12px; font-weight:600; }
+            QWidget#dailyCost { font-size:11px; font-weight:600; background:transparent; }
             QLabel[role=note] { font-size:12px; color:%3; }
             QPushButton,QToolButton,QComboBox { background:%4; border-radius:6px; padding:7px; }
             QToolButton::menu-indicator { width:0px; }
             QComboBox QAbstractItemView { selection-background-color:#3478f6; selection-color:white; }
             QPushButton:hover,QToolButton:hover { background:#3478f6; color:white; }
             QScrollArea { border:0; }
-            QProgressBar { background:%5; border:0; border-radius:3px; }
-            QProgressBar::chunk { background:#49b18b; border-radius:3px; }
-            QMenu { padding:4px; }
+            QProgressBar { background:transparent; border:0; }
+            QMenu { padding:4px; border:1px solid %4; menu-scrollable:1; }
+            QMenu::separator { height:1px; background:%4; margin:4px 8px; }
             QMenu::item { padding:6px 24px; }
             QMenu::item:selected { background:#3478f6; color:white; border-radius:4px; }
             QMenu::item:disabled { color:%3; }
         )";
-        auto css=QString::fromLatin1(style).arg(base,ink,dim,raised,track);
+        auto css=QString::fromLatin1(style).arg(base,ink,dim,raised);
         setStyleSheet(css);
         context.setStyleSheet(css);
         options.setStyleSheet(css);
@@ -154,6 +183,32 @@ class Panel final:public QWidget {
         };
         check("深色外观",dark,[this]{theme();});
         check("显示已用额度",used,[this]{render();});
+        check("悬停高亮额度区域",hover,[this]{render();});
+        check("Codex · 本地费用与 tokens",localCosts,[this]{
+            for (auto& a:accounts) {
+                if (a->source.key!="codex") continue;
+                if (localCosts) updateCosts(a);
+                else {
+                    a->scanner.reset();
+                    a->costs.reset();
+                    a->scanning=false;
+                }
+            }
+            render();
+        });
+        auto pacing=menu.addMenu("每周额度预测");
+        auto choices=new QActionGroup(pacing);
+        for (auto days:{0,4,5,6,7}) {
+            auto action=pacing->addAction(days?QString("每周 %1 天").arg(days):QString("自动 · 优先参考历史"));
+            action->setCheckable(true);
+            action->setChecked(workdays==days);
+            choices->addAction(action);
+            connect(action,&QAction::triggered,this,[this,days]{
+                workdays=days;
+                save();
+                render();
+            });
+        }
         check("Antigravity · 隐藏 Claude 额度",hideClaude,[this]{
             for (auto& a:accounts) if (!a->groups.empty())
                 a->rows=single(a->source,usageData(a->groups,hideClaude));
@@ -197,6 +252,33 @@ class Panel final:public QWidget {
         menu.addSeparator();
         menu.addAction("退出 QuotaBar",qApp,&QCoreApplication::quit);
     }
+    void updateCosts(const std::shared_ptr<Account>& a) {
+        if (a->source.key!="codex" || std::find(accounts.begin(),accounts.end(),a)==accounts.end()) return;
+        if (demo) {
+            if (localCosts) a->costs=qb::demoCosts();
+            return;
+        }
+        int64_t reset=0;
+        for (auto& row:a->rows) for (auto& m:row.data.metrics) if (m.minutes==10080) {
+            reset=m.reset;
+            if (!a->identity.isEmpty() && a->history.observe({m.remaining,reset},QDateTime::currentSecsSinceEpoch())) save();
+        }
+        if (!localCosts || a->scanning) return;
+        a->scanning=true;
+        if (!a->scanner) a->scanner=std::make_shared<qb::CostScanner>();
+        auto home=codexHome(a->source.path).toStdString();
+        pool.start([this,a,scanner=a->scanner,home,reset] {
+            qb::CostSummary data;
+            try { data=scanner->scan(home,QDateTime::currentSecsSinceEpoch(),reset); }
+            catch (const std::exception&) { data.partial=true; }
+            QMetaObject::invokeMethod(this,[this,a,scanner,data=std::move(data)] {
+                if (a->scanner!=scanner || std::find(accounts.begin(),accounts.end(),a)==accounts.end()) return;
+                a->scanning=false;
+                a->costs=data;
+                render();
+            },Qt::QueuedConnection);
+        });
+    }
     void query(const std::shared_ptr<Account>& a) {
         if (a->busy) return;
         a->busy=true;
@@ -204,12 +286,14 @@ class Panel final:public QWidget {
             a->rows=std::move(rows);
             a->busy=false;
             a->last=QTime::currentTime();
+            updateCosts(a);
             render();
         };
         auto& src=a->source;
         if (demo) {
             auto now=QDateTime::currentSecsSinceEpoch();
-            qb::Groups groups={{"",{{},{97,now+521280},nullptr,L"Pro"},{}}};
+            qb::Groups groups={{"",{{},{56,now+604800-27249},nullptr,L"Pro"},{}}};
+            groups.front().usage.subscription.expiresAt=QDateTime(QDate(2027,1,14),QTime(12,0)).toSecsSinceEpoch();
             if (src.key=="antigravity")
                 a->groups=groups={{"Gemini",{{68,now+7300},{84,now+325800}},{}},{"Claude",{{39,now+1800},{72,now+325800}},{}}};
             complete(single(src,usageData(groups,hideClaude)));
@@ -224,7 +308,11 @@ class Panel final:public QWidget {
                 complete(a->groups.empty()?failed(a->source,"请安装 agy 1.5.22+ 并登录，然后刷新"):
                          single(a->source,usageData(a->groups,hideClaude)));
             }))->start();
-        } else fetchHttp(api,src,complete);
+        } else fetchHttp(api,src,complete,[a](QByteArray identity){
+            if (identity==a->identity) return;
+            a->identity=identity;
+            a->history={};
+        });
     }
     void refresh() {
         for (auto& a:accounts) query(a);
@@ -248,6 +336,7 @@ class Panel final:public QWidget {
         int busy=0;
         QTime last;
         int selected=picker.currentIndex()-1;
+        auto now=QDateTime::currentSecsSinceEpoch();
         if (accounts.empty()) label("请从菜单添加账号。");
         for (int i=0;i<int(accounts.size());++i) {
             if (selected>=0 && i!=selected) continue;
@@ -265,6 +354,7 @@ class Panel final:public QWidget {
                 if (data.captured>0)
                     label("快照 · "+QDateTime::fromSecsSinceEpoch(data.captured).toString("MM/dd HH:mm"),"note");
                 if (!data.error.empty()) label(QString::fromStdString(data.error),"note");
+                auto card=new QuotaCard(hover);
                 bool any=false;
                 for (auto& m:data.metrics) {
                     auto line=QString::fromStdString(m.label);
@@ -272,25 +362,17 @@ class Panel final:public QWidget {
                         line.contains("claude",Qt::CaseInsensitive)) continue;
                     any=true;
                     bool valid=m.remaining>=0 && m.remaining<=100;
-                    double amount=used?100-m.remaining:m.remaining;
-                    if (valid) {
-                        line+="     "+pct(amount);
-                        if (lowest<0 || m.remaining<lowest) lowest=m.remaining;
-                    }
-                    if (!m.text.empty()) line+="   "+QString::fromStdString(m.text);
-                    label(line);
-                    if (valid) {
-                        auto bar=new QProgressBar;
-                        bar->setRange(0,1000);
-                        bar->setValue(qRound(amount*10));
-                        bar->setTextVisible(false);
-                        bar->setFixedHeight(6);
-                        bar->setAccessibleName(line);
-                        v->addWidget(bar);
-                    }
-                    if (m.reset>0) label(QDateTime::fromSecsSinceEpoch(m.reset).toString("MM/dd HH:mm")+" 重置","note");
+                    if (valid && (lowest<0 || m.remaining<lowest)) lowest=m.remaining;
+                    card->addMetric(m,used,workdays,a.source.key=="codex"?&a.history:nullptr,now);
                 }
                 if (!any && !data.metrics.empty()) label("Claude 额度已隐藏","note");
+                card->subscription(data.subscription);
+                if (a.costs) card->costs(*a.costs);
+                if (card->layout()->count()) v->addWidget(card);
+                else delete card;
+                if (a.scanning && !a.costs) label("正在汇总本地用量…","note");
+                else if (a.costs && a.costs->partial && a.costs->latest.date.empty())
+                    label("部分本地用量无法读取。","note");
             }
         }
         v->addStretch();
@@ -301,30 +383,42 @@ class Panel final:public QWidget {
         double value=used && lowest>=0?100-lowest:lowest;
         tray.setToolTip("QuotaBar · "+hint.text()+(value<0?QString{}:" "+pct(value)));
         tray.setIcon(meterIcon(value));
+        if (isVisible() && (docked || demo)) fit();
     }
-    void open() {
+    void fit() {
+        layout()->activate();
+        auto content=scroll.widget()->layout();
+        int desired=content->totalHeightForWidth(scroll.width());
+        if (desired<0) desired=content->totalSizeHint().height();
+        int panelHeight=std::clamp(height()-scroll.height()+desired+2,180,650);
+        auto display=docked?QGuiApplication::screenAt(anchor):screen();
+        auto work=(display?display:QGuiApplication::primaryScreen())->availableGeometry();
+        resize(std::min(366,work.width()),std::min(panelHeight,work.height()));
         if (docked) {
-            auto icon=tray.geometry();
-            auto anchor=icon.isValid()?icon.center():QCursor::pos();
-            auto screen=QGuiApplication::screenAt(anchor);
-            auto work=(screen?screen:QGuiApplication::primaryScreen())->availableGeometry();
-            resize(std::min(352,work.width()),std::min(540,work.height()));
-            int x=std::clamp(anchor.x()-width()/2,work.left(),work.right()+1-width());
+            int x=std::clamp(anchor.x()-width()/2,work.left(),std::max(work.left(),work.right()+1-width()));
             int y=anchor.y()<=work.top()?work.top():work.bottom()+1-height();
             if (anchor.x()<work.left() || anchor.x()>work.right())
-                y=std::clamp(anchor.y()-height()/2,work.top(),work.bottom()+1-height());
+                y=std::clamp(anchor.y()-height()/2,work.top(),std::max(work.top(),work.bottom()+1-height()));
             move(x,y);
         }
+    }
+    void open() {
+        auto icon=tray.geometry();
+        anchor=icon.isValid()?icon.center():QCursor::pos();
+        render();
+        if (docked || demo) fit();
         show();
+        if (docked || demo) fit();
         raise();
         activateWindow();
     }
 public:
     explicit Panel(bool offline):demo(offline),docked(QSystemTrayIcon::isSystemTrayAvailable()) {
+        pool.setMaxThreadCount(1);
         setWindowTitle("QuotaBar");
         setWindowIcon(meterIcon(-1));
         if (docked) setWindowFlags(Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint);
-        resize(352,540);
+        resize(366,580);
         auto layout=new QVBoxLayout(this);
         auto header=new QHBoxLayout;
         auto refreshBtn=new QPushButton("刷新");
@@ -356,6 +450,7 @@ public:
             if (reason==QSystemTrayIcon::Trigger) isVisible()?hide():open();
         });
         connect(&timer,&QTimer::timeout,this,[this]{refresh();});
+        connect(&minute,&QTimer::timeout,this,[this]{if (isVisible()) render();});
         refresh();
         if (docked) {
             qApp->setQuitOnLastWindowClosed(false);
@@ -364,6 +459,7 @@ public:
             tray.show();
         }
         timer.start(300000);
+        minute.start(60000);
         if (!docked || demo) open();
     }
     bool event(QEvent* e) override {
@@ -388,9 +484,26 @@ public:
             codexAuth(home.path(),request)) return false;
         if (!fixture(".credentials.json",R"({"claudeAiOauth":{"accessToken":"demo"}})") ||
             claudeCodeToken(home.path())!="demo") return false;
-        if (picker.count()!=3 || !isVisible() || !scroll.widget() || tray.icon().isNull() || grab().isNull()) return false;
-        picker.setCurrentIndex(1);
+        if (picker.count()!=3 || picker.currentIndex()!=1 || !isVisible() || !scroll.widget() || tray.icon().isNull() || grab().isNull()) return false;
+        auto body=scroll.widget();
+        auto card=body->findChild<QFrame*>("quota");
+        if (!card || card->property("highlighted").toBool() ||
+            !body->findChild<QLabel*>("subscriptionDate") ||
+            body->findChildren<QLabel*>("costFigure").size()!=6 ||
+            !body->findChild<QWidget*>("dailyCost")) return false;
         if (scroll.widget()->findChildren<QProgressBar*>().size()!=1) return false;
+        auto meter=body->findChild<QProgressBar*>();
+        if (!meter || meter->value()!=560 || meter->toolTip().isEmpty()) return false;
+        QEnterEvent enter({1,1},{1,1},{1,1});
+        QApplication::sendEvent(card,&enter);
+        if (card->property("highlighted").toBool()) return false;
+        QuotaCard optIn(true);
+        if (optIn.property("highlighted").toBool()) return false;
+        QApplication::sendEvent(&optIn,&enter);
+        if (!optIn.property("highlighted").toBool()) return false;
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&optIn,&leave);
+        if (optIn.property("highlighted").toBool()) return false;
         picker.setCurrentIndex(2);
         if (scroll.widget()->findChildren<QProgressBar*>().size()!=4) return false;
         hideClaude=true;

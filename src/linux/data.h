@@ -1,6 +1,7 @@
 #pragma once
 #include "codexbar.h"
 #include "services.h"
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -45,14 +46,19 @@ inline std::string_view view(const QByteArray& bytes) {
     return {bytes.constData(),size_t(bytes.size())};
 }
 
-inline bool codexAuth(QString home,QNetworkRequest& req) {
+inline QString codexHome(QString home) {
     if (home.isEmpty()) home=qEnvironmentVariable("CODEX_HOME");
     if (home.isEmpty()) home=QDir::home().filePath(".codex");
-    auto bytes=limitedFile(QDir(home).filePath("auth.json"),bodyLimit);
+    return home;
+}
+
+inline bool codexAuth(QString home,QNetworkRequest& req,qb::Subscription* fallback=nullptr) {
+    auto bytes=limitedFile(QDir(codexHome(home)).filePath("auth.json"),bodyLimit);
     auto doc=qb::parse(view(bytes));
     auto tokens=yyjson_obj_get(yyjson_doc_get_root(doc.get()),"tokens");
     auto token=qb::field(tokens,"access_token"),id=qb::field(tokens,"account_id");
     if (!qb::headerSafe(token) || (!id.empty() && !qb::headerSafe(id))) return false;
+    if (fallback) *fallback=qb::codexTokenSubscription(tokens);
     req.setRawHeader("Authorization","Bearer "+QByteArray::fromStdString(token));
     if (!id.empty()) req.setRawHeader("ChatGPT-Account-Id",QByteArray::fromStdString(id));
     return true;
@@ -73,6 +79,7 @@ inline qb::ServiceData usageData(const qb::Groups& groups,bool hideClaude) {
     for (auto& group:groups) {
         if (!qb::visibleGroup(group,hideClaude)) continue;
         auto& usage=group.usage;
+        if (usage.subscription) data.subscription=usage.subscription;
         if (usage.error) data.error=QString::fromWCharArray(usage.error).toStdString();
         data.plan=QString::fromWCharArray(usage.plan).toStdString();
         usage.eachWindow([&](qb::Period period,qb::WindowData w) {
@@ -100,12 +107,39 @@ inline Rows failed(const Source& source,const std::string& error) {
     return single(source,std::move(data));
 }
 
-inline void fetchHttp(QNetworkAccessManager& api,const Source& source,Done done) {
+inline void request(QNetworkAccessManager& api,QNetworkRequest req,int timeout,
+                    std::function<void(int,QByteArray)> receive) {
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
+    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
+    req.setRawHeader("Accept","application/json");
+    if (!req.hasRawHeader("User-Agent")) req.setRawHeader("User-Agent","QuotaBar/Linux");
+    req.setTransferTimeout(timeout);
+    auto reply=api.get(req);
+    reply->setReadBufferSize(bodyLimit+1);
+    QTimer::singleShot(timeout,reply,[reply]{if (reply->isRunning()) reply->abort();});
+    QObject::connect(reply,&QIODevice::readyRead,reply,[reply]{
+        if (reply->bytesAvailable()>bodyLimit) reply->abort();
+    });
+    QObject::connect(reply,&QNetworkReply::finished,reply,[reply,receive] {
+        reply->deleteLater();
+        int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (code!=200) return receive(code,{});
+        if (reply->error()!=QNetworkReply::NoError || reply->bytesAvailable()>bodyLimit) return receive(0,{});
+        receive(code,reply->readAll());
+    });
+}
+
+inline void fetchHttp(QNetworkAccessManager& api,const Source& source,Done done,
+                      const std::function<void(QByteArray)>& identify) {
     auto spec=source.spec();
     QNetworkRequest req;
+    qb::Subscription fallback;
     if (source.key=="codex") {
         req.setUrl(QUrl("https://chatgpt.com/backend-api/wham/usage"));
-        if (!codexAuth(source.path,req)) return done(failed(source,"请先运行 codex login"));
+        if (!codexAuth(source.path,req,&fallback)) return done(failed(source,"请先运行 codex login"));
+        auto id=req.rawHeader("ChatGPT-Account-Id");
+        identify(id.isEmpty()?QByteArray{}:QCryptographicHash::hash(id,QCryptographicHash::Sha256).toHex());
     } else if (spec) {
         bool local=source.key=="claude" && source.path=="local";
         auto value=local?claudeCodeToken(qEnvironmentVariable("CLAUDE_CONFIG_DIR")):qgetenv(spec->env);
@@ -122,29 +156,30 @@ inline void fetchHttp(QNetworkAccessManager& api,const Source& source,Done done)
         for (auto& h:QByteArray(spec->extraHeaders).split('\n')) add(h);
     } else return done(failed(source,"未知服务"));
 
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-    req.setAttribute(QNetworkRequest::CookieLoadControlAttribute,QNetworkRequest::Manual);
-    req.setAttribute(QNetworkRequest::CookieSaveControlAttribute,QNetworkRequest::Manual);
-    req.setRawHeader("Accept","application/json");
-    if (!req.hasRawHeader("User-Agent")) req.setRawHeader("User-Agent","QuotaBar/Linux");
-    req.setTransferTimeout(20000);
-    auto reply=api.get(req);
-    reply->setReadBufferSize(bodyLimit+1);
-    QTimer::singleShot(30000,reply,[reply]{if (reply->isRunning()) reply->abort();});
-    QObject::connect(reply,&QIODevice::readyRead,reply,[reply]{
-        if (reply->bytesAvailable()>bodyLimit) reply->abort();
-    });
-    QObject::connect(reply,&QNetworkReply::finished,reply,[reply,source,done] {
-        reply->deleteLater();
-        int code=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    request(api,req,20000,[&api,req,source,done,fallback](int code,QByteArray raw) mutable {
         if (code==401 || code==403) return done(failed(source,"登录已过期或访问受限"));
         if (code==429) return done(failed(source,"请求过于频繁，请稍后重试"));
-        if (code!=200 || reply->error()!=QNetworkReply::NoError || reply->bytesAvailable()>bodyLimit)
+        if (code!=200)
             return done(failed(source,code?"查询失败 (HTTP "+std::to_string(code)+")":"连接失败或超时"));
-        auto raw=reply->readAll();
+        auto now=QDateTime::currentSecsSinceEpoch();
+        auto id=qb::canonicalAccountId(view(req.rawHeader("ChatGPT-Account-Id")));
         auto data=source.key=="codex"
-            ?usageData({{"",qb::decode(view(raw),QDateTime::currentSecsSinceEpoch()),{}}},false)
+            ?usageData({{"",qb::decode(view(raw),now,id),{}}},false)
             :qb::decodeService(source.key.toStdString(),view(raw));
+        if (source.key=="codex" && data.error.empty() && !data.subscription && data.plan!="Free") {
+            if (fallback.activeUntil>now) data.subscription=fallback;
+            auto path=qb::subscriptionPath(id);
+            if (!path.empty()) {
+                req.setUrl(QUrl("https://chatgpt.com"+QString::fromStdString(path)));
+                return request(api,req,3000,[source,done,id,data=std::move(data)](int status,QByteArray result) mutable {
+                    if (status==200) {
+                        auto subscription=qb::decodeSubscription(view(result),id);
+                        if (subscription) data.subscription=subscription;
+                    }
+                    done(single(source,std::move(data)));
+                });
+            }
+        }
         done(single(source,std::move(data)));
     });
 }

@@ -11,5 +11,6 @@ install(TARGETS quotabar RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES quotabar.desktop DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
 install(FILES quotabar.svg DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
 install(FILES "${PROJECT_SOURCE_DIR}/NOTICE.txt" "${PROJECT_SOURCE_DIR}/docs/linux.md"
-              "${PROJECT_SOURCE_DIR}/docs/codexbar.md"
+              "${PROJECT_SOURCE_DIR}/docs/codexbar.md" "${PROJECT_SOURCE_DIR}/docs/cost.md"
+              "${PROJECT_SOURCE_DIR}/docs/subscription.md"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/quotabar")
