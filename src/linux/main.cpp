@@ -1,5 +1,6 @@
 #include "data.h"
 #include "usage_ui.h"
+#include "menu_ui.h"
 #include "demo_cost.h"
 #include <QtCore/QSettings>
 #include <QtCore/QThreadPool>
@@ -8,7 +9,6 @@
 #include <QtGui/QScreen>
 #include <QtGui/QShortcut>
 #include <QtWidgets/QApplication>
-#include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QMenu>
@@ -17,7 +17,6 @@
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QSystemTrayIcon>
-#include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
 
 namespace linux_ui {
@@ -60,8 +59,9 @@ class Panel final:public QWidget {
     QNetworkAccessManager api;
     QSettings settings;
     QSystemTrayIcon tray;
-    QMenu context,options;
-    QComboBox picker;
+    QMenu context,options{this},providers{this},switcher{this};
+    MenuButton picker,addButton{"添加账号"},settingsButton{"设置"};
+    int selected=-1;
     QScrollArea scroll;
     QLabel hint;
     QTimer timer,minute;
@@ -96,13 +96,12 @@ class Panel final:public QWidget {
         auto account=std::make_shared<Account>();
         account->source=src;
         accounts.push_back(account);
-        picker.addItem(src.title());
     }
     void add(Source src) {
         append(src);
         for (int i=0;i<int(accounts.size());++i)
             if (accounts[i]->source==src) {
-                picker.setCurrentIndex(i+1);
+                selectAccount(i);
                 query(accounts[i]);
                 break;
             }
@@ -112,7 +111,7 @@ class Panel final:public QWidget {
         if (demo) {
             append({"codex",{}});
             append({"antigravity",{}});
-            picker.setCurrentIndex(1);
+            selected=0;
             dark=true;
             return;
         }
@@ -149,10 +148,9 @@ class Panel final:public QWidget {
             QLabel[role=metric] { font-size:12px; font-weight:600; }
             QWidget#dailyCost { font-size:11px; font-weight:600; background:transparent; }
             QLabel[role=note] { font-size:12px; color:%3; }
-            QPushButton,QToolButton,QComboBox { background:%4; border-radius:6px; padding:7px; }
-            QToolButton::menu-indicator { width:0px; }
-            QComboBox QAbstractItemView { selection-background-color:#3478f6; selection-color:white; }
-            QPushButton:hover,QToolButton:hover { background:#3478f6; color:white; }
+            QPushButton { background:%4; border-radius:6px; padding:7px; }
+            QPushButton:hover,QPushButton:pressed { background:#3478f6; color:white; }
+            QPushButton:focus { border:1px solid #6399ff; padding:6px; }
             QScrollArea { border:0; }
             QProgressBar { background:transparent; border:0; }
             QMenu { padding:4px; border:1px solid %4; menu-scrollable:1; }
@@ -164,7 +162,47 @@ class Panel final:public QWidget {
         auto css=QString::fromLatin1(style).arg(base,ink,dim,raised);
         setStyleSheet(css);
         context.setStyleSheet(css);
-        options.setStyleSheet(css);
+    }
+    void selectAccount(int index) {
+        if (selected==index) return;
+        selected=index;
+        render();
+        scroll.verticalScrollBar()->setValue(0);
+    }
+    void switchAccount() {
+        switcher.clear();
+        QAction* current=nullptr;
+        for (int i=-1;i<int(accounts.size());++i) {
+            QString name=i<0?QString("账号总览"):accounts[i]->source.title();
+            auto label=picker.fontMetrics().elidedText(name,Qt::ElideMiddle,280);
+            auto action=switcher.addAction(label.replace("&","&&"),this,[this,i]{selectAccount(i);});
+            action->setCheckable(true);
+            action->setChecked(i==selected);
+            if (i==selected) current=action;
+        }
+        picker.openMenu(switcher,current);
+    }
+    void fillAdd(QMenu& menu) {
+        menu.addAction("Codex · 默认登录",this,[this]{add({"codex",{}});});
+        menu.addAction("Codex · 登录目录…",this,[this]{
+            auto path=QFileDialog::getExistingDirectory(this,"选择包含 auth.json 的 Codex 目录");
+            if (!path.isEmpty()) add({"codex",path});
+        });
+        menu.addAction("Antigravity · 当前 agy 登录",this,[this]{add({"antigravity",{}});});
+        menu.addAction("Claude Code · 当前登录",this,[this]{add({"claude","local"});});
+        menu.addAction("CodexBar · 本地报告…",this,[this]{
+            auto path=QFileDialog::getOpenFileName(this,"选择 CodexBar JSON 报告",{},"JSON (*.json)");
+            if (!path.isEmpty()) add({"report",path});
+        });
+        menu.addSeparator();
+        for (auto& s:qb::services) {
+            auto title=QString::fromUtf8(s.name)+" · "+s.env;
+            menu.addAction(title,this,[this,key=QString::fromUtf8(s.id)]{add({key,{}});});
+        }
+        if (demo) {
+            for (auto action:menu.actions()) action->setEnabled(false);
+            menu.insertAction(menu.actions().first(),new QAction("离线演示 · 仅预览", &menu));
+        }
     }
     void fillMenu(QMenu& menu,bool fromTray) {
         qDeleteAll(menu.findChildren<QMenu*>(QString{},Qt::FindDirectChildrenOnly));
@@ -216,23 +254,7 @@ class Panel final:public QWidget {
         });
         if (!demo) {
             menu.addSeparator();
-            auto more=menu.addMenu("添加账号");
-            more->addAction("Codex · 默认登录",this,[this]{add({"codex",{}});});
-            more->addAction("Codex · 登录目录…",this,[this]{
-                auto path=QFileDialog::getExistingDirectory(this,"选择包含 auth.json 的 Codex 目录");
-                if (!path.isEmpty()) add({"codex",path});
-            });
-            more->addAction("Antigravity · 当前 agy 登录",this,[this]{add({"antigravity",{}});});
-            more->addAction("Claude Code · 当前登录",this,[this]{add({"claude","local"});});
-            more->addAction("CodexBar · 本地报告…",this,[this]{
-                auto path=QFileDialog::getOpenFileName(this,"选择 CodexBar JSON 报告",{},"JSON (*.json)");
-                if (!path.isEmpty()) add({"report",path});
-            });
-            more->addSeparator();
-            for (auto& s:qb::services) {
-                auto title=QString::fromUtf8(s.name)+" · "+s.env;
-                more->addAction(title,this,[this,key=QString::fromUtf8(s.id)]{add({key,{}});});
-            }
+            if (fromTray) fillAdd(*menu.addMenu("添加账号"));
             auto remove=menu.addMenu("移除监控");
             remove->setEnabled(!accounts.empty());
             for (int i=0;i<int(accounts.size());++i) {
@@ -240,10 +262,8 @@ class Panel final:public QWidget {
                 remove->addAction(label,this,[this,a=accounts[i]]{
                     auto it=std::find(accounts.begin(),accounts.end(),a);
                     if (it==accounts.end()) return;
-                    int index=int(it-accounts.begin());
-                    picker.setCurrentIndex(0);
+                    selected=-1;
                     accounts.erase(it);
-                    picker.removeItem(index+1);
                     save();
                     render();
                 });
@@ -335,9 +355,11 @@ class Panel final:public QWidget {
         double lowest=-1;
         int busy=0;
         QTime last;
-        int selected=picker.currentIndex()-1;
+        const auto name=selected<0?QString("账号总览"):accounts[selected]->source.title();
+        picker.setText(picker.fontMetrics().elidedText(name,Qt::ElideMiddle,112).replace("&","&&")+"  ▾");
+        picker.setToolTip(name);
         auto now=QDateTime::currentSecsSinceEpoch();
-        if (accounts.empty()) label("请从菜单添加账号。");
+        if (accounts.empty()) label("请点击「添加账号」。");
         for (int i=0;i<int(accounts.size());++i) {
             if (selected>=0 && i!=selected) continue;
             auto& a=*accounts[i];
@@ -422,13 +444,13 @@ public:
         auto layout=new QVBoxLayout(this);
         auto header=new QHBoxLayout;
         auto refreshBtn=new QPushButton("刷新");
-        auto menuBtn=new QToolButton;
-        menuBtn->setText("菜单");
-        menuBtn->setPopupMode(QToolButton::InstantPopup);
-        menuBtn->setMenu(&options);
+        picker.setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        picker.setMinimumWidth(60);
+        picker.setAccessibleName("切换账号");
         header->addWidget(&picker,1);
         header->addWidget(refreshBtn);
-        header->addWidget(menuBtn);
+        header->addWidget(&addButton);
+        header->addWidget(&settingsButton);
         hint.setProperty("role","note");
         layout->addLayout(header);
         layout->addWidget(&hint);
@@ -436,13 +458,19 @@ public:
         scroll.setFrameShape(QFrame::NoFrame);
         scroll.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         layout->addWidget(&scroll,1);
-        picker.addItem("账号总览");
-        picker.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         load();
         theme();
-        connect(&picker,&QComboBox::currentIndexChanged,this,[this]{render(); scroll.verticalScrollBar()->setValue(0);});
+        connect(&picker,&QPushButton::clicked,this,[this]{switchAccount();});
+        connect(&addButton,&QPushButton::clicked,this,[this]{
+            providers.clear();
+            fillAdd(providers);
+            addButton.openMenu(providers);
+        });
+        connect(&settingsButton,&QPushButton::clicked,this,[this]{
+            fillMenu(options,false);
+            settingsButton.openMenu(options);
+        });
         connect(&context,&QMenu::aboutToShow,this,[this]{fillMenu(context,true);});
-        connect(&options,&QMenu::aboutToShow,this,[this]{fillMenu(options,false);});
         connect(refreshBtn,&QPushButton::clicked,this,[this]{refresh();});
         connect(new QShortcut(QKeySequence::Refresh,this),&QShortcut::activated,this,[this]{refresh();});
         connect(new QShortcut(Qt::Key_Escape,this),&QShortcut::activated,this,[this]{if (docked) hide();});
@@ -469,6 +497,45 @@ public:
             });
         return QWidget::event(e);
     }
+    bool testMenus() {
+        const QRect work(-1920,0,1920,1040);
+        if (menuBounds(work,{-800,800,300,32},-700,{250,300})!=QRect(-825,498,250,300) ||
+            menuBounds(work,{-300,20,300,32},-35,{250,300})!=QRect(-260,54,250,300)) return false;
+        auto check=[&](MenuButton& button,QMenu& menu,int x) {
+            QPoint local(x,button.height()/2);
+            auto global=button.mapToGlobal(local);
+            if (x<0) {
+                QKeyEvent key(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+                QApplication::sendEvent(&button,&key);
+                global=button.mapToGlobal(QPoint(button.width()/2,button.height()/2));
+            } else {
+                QMouseEvent press(QEvent::MouseButtonPress,local,global,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease,local,global,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+                QApplication::sendEvent(&button,&press);
+                QApplication::sendEvent(&button,&release);
+            }
+            const QRect row(button.mapToGlobal(QPoint()),button.size());
+            const auto expected=menuBounds(button.screen()->availableGeometry(),row,global.x(),menu.sizeHint());
+            bool ok=menu.isVisible() && menu.geometry()==expected;
+            if (&menu==&switcher) ok=ok && menu.activeAction() && menu.activeAction()->isChecked();
+            if (!ok) qWarning()<<"popup alignment"<<button.text()<<row<<global<<expected<<menu.geometry();
+            menu.hide();
+            return ok;
+        };
+        if (!check(picker,switcher,12) || !check(picker,switcher,picker.width()-12) ||
+            !check(picker,switcher,-1) || !check(addButton,providers,10) ||
+            !check(addButton,providers,addButton.width()-10) || !check(addButton,providers,-1) ||
+            !check(settingsButton,options,10) || !check(settingsButton,options,-1)) return false;
+        QMenu many(this);
+        for (int i=0;i<100;++i) many.addAction(QString::number(i));
+        auto last=many.actions().last();
+        picker.openMenu(many,last);
+        bool visible=many.rect().contains(many.actionGeometry(last).center()) &&
+                     many.geometry()==picker.placement(many.sizeHint());
+        if (!visible) qWarning()<<"long menu"<<many.geometry()<<many.actionGeometry(last)<<picker.placement(many.sizeHint());
+        many.hide();
+        return visible;
+    }
     bool selfTest() {
         QTemporaryDir home;
         if (!home.isValid()) return false;
@@ -484,7 +551,8 @@ public:
             codexAuth(home.path(),request)) return false;
         if (!fixture(".credentials.json",R"({"claudeAiOauth":{"accessToken":"demo"}})") ||
             claudeCodeToken(home.path())!="demo") return false;
-        if (picker.count()!=3 || picker.currentIndex()!=1 || !isVisible() || !scroll.widget() || tray.icon().isNull() || grab().isNull()) return false;
+        if (accounts.size()!=2 || selected!=0 || !isVisible() || !scroll.widget() || tray.icon().isNull() || grab().isNull()) return false;
+        if (!testMenus()) return false;
         auto body=scroll.widget();
         auto card=body->findChild<QFrame*>("quota");
         if (!card || card->property("highlighted").toBool() ||
@@ -504,13 +572,16 @@ public:
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(&optIn,&leave);
         if (optIn.property("highlighted").toBool()) return false;
-        picker.setCurrentIndex(2);
-        if (scroll.widget()->findChildren<QProgressBar*>().size()!=4) return false;
+        picker.click();
+        switcher.setActiveAction(switcher.actions().last());
+        QKeyEvent confirm(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        QApplication::sendEvent(&switcher,&confirm);
+        if (selected!=1 || switcher.isVisible() || scroll.widget()->findChildren<QProgressBar*>().size()!=4) return false;
         hideClaude=true;
         refresh();
         if (scroll.widget()->findChildren<QProgressBar*>().size()!=2) return false;
         used=true;
-        picker.setCurrentIndex(0);
+        selectAccount(-1);
         return scroll.widget()->findChildren<QProgressBar*>().size()==3;
     }
 };
