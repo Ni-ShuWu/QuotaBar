@@ -19,9 +19,12 @@ inline Str home() {
 inline Str credentials(const Str& dir) {
     return dir.empty()?Str{}:dir+L"\\credentials\\kimi-code.json";
 }
-inline bool installed(const Str& dir) {
+inline Str executable() {
     auto app=env(L"LOCALAPPDATA");
-    return (!app.empty() && local(app) && fileExists(app+L"\\Programs\\Kimi Code\\Kimi Code.exe")) ||
+    return local(app)?app+L"\\Programs\\Kimi Code\\Kimi Code.exe":Str{};
+}
+inline bool installed(const Str& dir) {
+    return fileExists(executable()) ||
            (!dir.empty() && fileExists(dir+L"\\logs\\kimi-code-desktop.log"));
 }
 
@@ -108,7 +111,24 @@ inline const wchar_t* check(const Str& id,const Str& dir) {
     if ((id==L"kimi")!=(region==Region::China)) return L"地区与 Desktop 不一致，请选择对应的 Kimi Code 入口";
     return nullptr;
 }
+struct Instance {
+    DWORD pid=0;
+    unsigned short port=0;
+};
+inline Instance instance(std::string_view json) {
+    auto doc=parse(json);
+    auto root=yyjson_doc_get_root(doc.get());
+    if (field(root,"product")!="kimi-code-desktop" || field(root,"host")!="127.0.0.1") return {};
+    auto pid=yyjson_obj_get(root,"pid"),port=yyjson_obj_get(root,"port");
+    if (!yyjson_is_uint(pid) || !yyjson_is_uint(port)) return {};
+    auto p=yyjson_get_uint(pid),n=yyjson_get_uint(port);
+    if (!p || p>MAXDWORD || !n || n>65535) return {};
+    return {DWORD(p),static_cast<unsigned short>(n)};
+}
+std::string hostUsage(const Str& dir);
+
 inline const wchar_t* load(const Str& id,Str& value) {
+    value.clear();
     auto dir=home();
     if (auto error=check(id,dir)) return error;
     Secret storage;
@@ -123,8 +143,8 @@ inline const wchar_t* load(const Str& id,Str& value) {
         return L"无法识别 Kimi Code Desktop 登录，请在桌面端重新登录";
     auto until=yyjson_get_sint(expires);
     if (until>=1000000000000LL) until/=1000;
-    if (until<=std::time(nullptr)+15 || until>32503680000LL)
-        return L"登录已过期，请打开 Kimi Code Desktop，待续期后刷新";
+    if (until<=std::time(nullptr) || until>32503680000LL)
+        return L"访问令牌已过期，请启动 Kimi Code Desktop 或在桌面端查看用量后刷新";
     std::string_view access(yyjson_get_str(token),yyjson_get_len(token));
     if (!headerSafe(access)) return L"Kimi Code Desktop 登录无效，请重新登录";
     value.assign(access.begin(),access.end());

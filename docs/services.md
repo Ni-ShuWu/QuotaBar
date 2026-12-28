@@ -2,7 +2,7 @@
 
 在「更多平台」中选择服务和地区。Windows 可以直接输入密钥或令牌，由 Windows 凭据管理器保存，也可以选择从环境变量读取。Linux 版支持环境变量，也可以临时输入密钥，该账号只保留到退出程序为止。请只填写凭证本身，不带 `Bearer ` 或 `token ` 前缀。环境变量需要在启动 QuotaBar 的会话中设置，修改后请重新启动应用。
 
-每个来源使用一个固定 HTTPS 地址发起 GET 查询。不同地区的地址和默认环境变量分开配置，查询失败不会换到另一个地区尝试。以下地址和字段参考 [CodexBar 的服务实现](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers)。表里的变量名由 QuotaBar 使用。
+直接查询各平台时，QuotaBar 使用固定的 HTTPS 地址发起 GET 请求。Windows 的 [Kimi Code Desktop 登录](windows.md#kimi-code-desktop)优先通过本机桌面端查询。不同地区的地址和默认环境变量分开配置，查询失败不会换到另一个地区尝试。以下地址和字段参考 [CodexBar 的服务实现](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers)。表里的变量名由 QuotaBar 使用。
 
 | 添加账号时选择 | 环境变量 | 显示内容 |
 | --- | --- | --- |

@@ -676,7 +676,7 @@ public:
         action(quit);
         connect(quit,&QPushButton::clicked,qApp,&QCoreApplication::quit);
         connect(about,&QPushButton::clicked,this,[this]{
-            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.8  ·  Linux\n\n每 5 分钟刷新额度。\n服务图标来自 CodexBar。");
+            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.9  ·  Linux\n\n每 5 分钟刷新额度。\n服务图标来自 CodexBar。");
         });
         connect(&heading,&QPushButton::clicked,this,[this]{refresh();});
         connect(&dashboard,&QPushButton::clicked,this,[this]{

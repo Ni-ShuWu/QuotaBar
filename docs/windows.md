@@ -105,9 +105,13 @@ Windows 顶栏第三项会变为选中的平台，再点一次可以切换平台
 2. 在「更多平台」选择「Kimi Code」。如果第三个标签已显示其他平台，点开该标签，再点一次并选择「添加平台…」。使用 `api.kimi.ai` 的账号请选择「Kimi Code (.ai)」。
 3. 检测到匹配的本机登录后，托盘面板会预选「桌面登录」。确认名称后点击「添加账号」。每个地区可以跟随一个桌面登录，也可用密钥分别添加其他账号。
 
-QuotaBar 根据桌面端的安装位置或日志文件确认客户端，检查 `%USERPROFILE%\.kimi-code\config.toml` 中的官方托管服务配置。设置了 `KIMI_CODE_HOME` 时使用该本地目录。仅支持文件存储的登录方式。每次查询从 `credentials\kimi-code.json` 读取有效访问令牌，只向匹配地区的官方接口查询额度。QuotaBar 不保存令牌，不使用刷新令牌，不改写桌面端文件。
+QuotaBar 检查 `%USERPROFILE%\.kimi-code\config.toml` 中的官方托管服务配置。设置了 `KIMI_CODE_HOME` 时使用该本地目录。仅支持文件存储的登录方式。
 
-切换账号或续期后，QuotaBar 每 5 秒检查一次登录文件的修改时间，发现变化就重新查询。若提示登录过期，打开 Desktop 等待续期，必要时在 Desktop 重新登录。移除监控不会退出 Desktop。
+建议保持 Kimi Code Desktop 运行。QuotaBar 优先请求桌面端自己的用量接口，由 Desktop 负责续期。它从 `server\instances` 读取本机端口，确认连接属于默认安装目录下的 `Kimi Code.exe` 后，才使用 `server.token` 访问 `127.0.0.1`。本机授权信息不会发送给外部服务。
+
+如果 Desktop 已关闭或本机接口不可用，QuotaBar 会尝试使用 `credentials\kimi-code.json` 中仍有效的访问令牌向对应地区的官方接口查询。QuotaBar 不保存令牌，不使用刷新令牌，不改写桌面端文件。
+
+QuotaBar 每 5 秒检查一次登录文件的修改时间，发现变化就重新查询。若提示访问令牌已过期，请启动 Desktop，在桌面端查看用量后刷新。移除监控不会退出 Desktop。
 
 ## 从源码构建
 

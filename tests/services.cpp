@@ -57,6 +57,21 @@ int main() {
     CHECK(desktop.metrics[1].remaining==75 && desktop.metrics[1].minutes==43200 &&
           desktop.metrics[1].text.find("Kimi Code 18.75%")!=std::string::npos &&
           desktop.metrics[1].text.find("其他 6.25%")!=std::string::npos);
+    auto host=qb::decodeKimiDesktop(R"({"code":0,"data":{"kind":"ok","quota":{"usages":{
+        "limit5h":{"usedRatio":0,"resetAt":"2026-01-01T12:00:00Z"},
+        "monthTotal":{"usedRatio":0.25,"resetAt":"2026-01-31T00:00:00Z"},
+        "monthCode":{"usedRatio":0.1875,"resetAt":"2026-01-31T00:00:00Z"}}}}})");
+    CHECK(host.metrics.size()==2 && host.metrics[0].minutes==300 && host.metrics[0].remaining==100 &&
+          host.metrics[0].reset==desktop.metrics[0].reset && host.metrics[1].minutes==43200 &&
+          host.metrics[1].remaining==75 && host.metrics[1].text==desktop.metrics[1].text);
+    auto hostWeek=qb::decodeKimiDesktop(R"({"code":0,"data":{"kind":"ok","quota":{"usages":{
+        "limit7d":{"usedRatio":0.5}}}}})");
+    CHECK(hostWeek.metrics.size()==1 && hostWeek.metrics[0].minutes==10080 && hostWeek.metrics[0].remaining==50);
+    CHECK(qb::decodeKimiDesktop(R"({"code":0,"data":{"kind":"error","quota":{"usages":{
+        "limit7d":{"usedRatio":0.5}}}}})").metrics.empty());
+    CHECK(qb::decodeKimiDesktop(R"({"code":403,"data":{"kind":"ok","quota":{"usages":{
+        "limit7d":{"usedRatio":0.5}}}}})").metrics.empty());
+    CHECK(qb::decodeKimiDesktop("invalid").metrics.empty());
     auto mismatch=decodeService("kimi-intl",R"({"usages":{
         "limit_month_total":{"used_ratio":0.5,"reset_time":1800000000},
         "limit_month_code":{"used_ratio":0.1,"reset_time":1801000000}}})");

@@ -162,7 +162,7 @@ inline void copilot(ServiceData& out,Json root) {
     window("completions","补全");
 }
 
-inline void kimi(ServiceData& out,Json root) {
+inline void kimi(ServiceData& out,Json root,bool desktop=false) {
     Json session=nullptr;
     size_t i,n; Json entry;
     yyjson_arr_foreach(get(root,"limits"),i,n,entry) {
@@ -177,13 +177,18 @@ inline void kimi(ServiceData& out,Json root) {
     // Once the API supplies ratio windows, legacy usage alone does not
     // imply a weekly allowance. Counts may only refine a matching window.
     auto pools=get(root,"usages");
-    auto ratioOf=[&](const char* key){ return count(get(pools,key),"used_ratio"); };
-    bool modern=ratioOf("limit_5h")>=0 || ratioOf("limit_7d")>=0 || ratioOf("limit_month_total")>=0;
+    const char* five=desktop?"limit5h":"limit_5h";
+    const char* week=desktop?"limit7d":"limit_7d";
+    const char* month=desktop?"monthTotal":"limit_month_total";
+    const char* part=desktop?"monthCode":"limit_month_code";
+    const char* resetKey=desktop?"resetAt":"reset_time";
+    auto ratioOf=[&](const char* key){ return count(get(pools,key),desktop?"usedRatio":"used_ratio"); };
+    bool modern=desktop || ratioOf(five)>=0 || ratioOf(week)>=0 || ratioOf(month)>=0;
     auto window=[&](const char* key,int mins,Json detail) {
         auto pool=get(pools,key);
-        auto ratio=count(pool,"used_ratio");
+        auto ratio=ratioOf(key);
         if (modern && ratio<0) return;
-        auto reset=timeAt(pool,"reset_time");
+        auto reset=timeAt(pool,resetKey);
         auto total=count(detail,"limit"), used=count(detail,"used"), left=count(detail,"remaining");
         if (used<0 && left>=0 && left<=total) used=total-left;
         if (total>0 && used>=0 && used<=total && total<=9007199254740991.0 &&
@@ -200,9 +205,9 @@ inline void kimi(ServiceData& out,Json root) {
         }
         if (ratio>=0) gauge(out,mins,remaining(100*ratio),reset);
     };
-    window("limit_5h",300,session);
-    window("limit_7d",10080,get(root,"usage"));
-    window("limit_month_total",43200,nullptr);
+    window(five,300,session);
+    window(week,10080,get(root,"usage"));
+    window(month,43200,nullptr);
     if (out.metrics.empty() || out.metrics.back().minutes!=43200) return;
     auto& monthly=out.metrics.back();
     monthly.label="月度总额度";
@@ -213,8 +218,8 @@ inline void kimi(ServiceData& out,Json root) {
         }
     }
     // Code is part of the same monthly pool, not a separate spending limit.
-    auto total=ratioOf("limit_month_total"), code=ratioOf("limit_month_code");
-    auto codeReset=timeAt(get(pools,"limit_month_code"),"reset_time");
+    auto total=ratioOf(month), code=ratioOf(part);
+    auto codeReset=timeAt(get(pools,part),resetKey);
     if (code<0 || code>total || total>1 ||
         (codeReset && monthly.reset && std::abs(codeReset-monthly.reset)>2)) return;
     char text[96];
@@ -369,6 +374,18 @@ inline void wallet(ServiceData& out,std::string_view id,Json root) {
     }
 }
 } // namespace service_detail
+
+// The Desktop host wraps its normalized quota in a local RPC response.
+inline ServiceData decodeKimiDesktop(std::string_view raw) {
+    ServiceData out;
+    out.captured=std::time(nullptr);
+    auto doc=parse(raw);
+    auto root=yyjson_doc_get_root(doc.get());
+    auto data=yyjson_obj_get(root,"data");
+    if (service_detail::count(root,"code")==0 && field(data,"kind")=="ok")
+        service_detail::kimi(out,yyjson_obj_get(data,"quota"),true);
+    return out;
+}
 
 inline ServiceData decodeService(std::string_view id,std::string_view raw) {
     ServiceData out;

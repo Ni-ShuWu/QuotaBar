@@ -172,6 +172,12 @@ int wmain(int argc,wchar_t** argv) {
     }
     // Isolate the Desktop probes from the user's installation and credentials.
     namespace kd=qb::kimi_desktop;
+    auto desktopHost=kd::instance(R"({"product":"kimi-code-desktop","host":"127.0.0.1","pid":34,"port":53990})");
+    CHECK(desktopHost.pid==34 && desktopHost.port==53990);
+    CHECK(!kd::instance(R"({"product":"kimi-code-cli","host":"127.0.0.1","pid":34,"port":53990})").pid);
+    CHECK(!kd::instance(R"({"product":"kimi-code-desktop","host":"192.0.2.1","pid":34,"port":53990})").pid);
+    CHECK(!kd::instance(R"({"product":"kimi-code-desktop","host":"127.0.0.1","pid":34,"port":65536})").pid);
+    CHECK(!kd::instance(R"({"product":"kimi-code-desktop","host":"127.0.0.1","pid":-1,"port":1234})").pid);
     SetEnvironmentVariableW(L"LOCALAPPDATA",(root/L"Local").c_str());
     for (auto var:{L"KIMI_CODE_HOME",L"KIMI_CODE_BASE_URL",L"KIMI_CODE_OAUTH_HOST",L"KIMI_OAUTH_HOST"})
         SetEnvironmentVariableW(var,nullptr);
@@ -197,6 +203,22 @@ key = "oauth/kimi-code" # Desktop
     std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"old","expires_at":123})";
     auto expiry=kd::load(L"kimi",result);
     CHECK(expiry && std::wstring_view(expiry).find(L"过期")!=std::wstring_view::npos && result.empty());
+    // Desktop can renew its own session even while the last file has expired.
+    qb::Profile desktopProfile;
+    desktopProfile.provider=L"kimi";
+    desktopProfile.reference=kd::reference;
+    auto hostReply=[](const qb::Str&){
+        return std::string(R"({"code":0,"data":{"kind":"ok","quota":{"usages":{"limit5h":{"usedRatio":0.25}}}}})");
+    };
+    qb::Str queryError;
+    auto expiredStamp=fs::last_write_time(file);
+    auto usage=qb::apiUsage(desktopProfile,queryError,hostReply);
+    CHECK(queryError.empty() && usage.metrics.size()==1 && usage.metrics.front().remaining==75);
+    CHECK(expiredStamp==fs::last_write_time(file));
+    auto offline=qb::apiUsage(desktopProfile,queryError,[](const qb::Str&){return std::string{};});
+    CHECK(offline.metrics.empty() && queryError.find(L"过期")!=qb::Str::npos);
+    desktopProfile.provider=L"kimi-intl";
+    CHECK(qb::apiUsage(desktopProfile,queryError,hostReply).metrics.empty() && !queryError.empty());
     std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"a\r\nb","expires_at":4102444800})";
     CHECK(kd::load(L"kimi",result) && result.empty());
     std::ofstream(file)<<"{";

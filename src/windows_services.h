@@ -76,15 +76,29 @@ struct Token {
         return valid();
     }
 };
-inline ServiceData apiUsage(const Profile& p,Str& error) {
+inline ServiceData apiUsage(const Profile& p,Str& error,
+                            decltype(&kimi_desktop::hostUsage) desktopQuery=kimi_desktop::hostUsage) {
+    error.clear();
     auto spec=serviceFor(p.provider);
     if (!spec) { error=L"当前版本不支持该平台"; return {}; }
     Secret auth;
     {
         Token token;
         if (p.reference==kimi_desktop::reference) {
-            if (auto reason=kimi_desktop::load(p.provider,token.value)) {
+            const auto dir=kimi_desktop::home();
+            if (auto reason=kimi_desktop::check(p.provider,dir)) {
                 error=reason;
+                return {};
+            }
+            // Ask Desktop first, even if its short-lived disk token has expired.
+            // Fall back to the read-only file path for older or closed clients.
+            auto reply=desktopQuery(dir);
+            if (!reply.empty()) {
+                auto data=decodeKimiDesktop(reply);
+                if (!data.metrics.empty()) return data;
+            }
+            if (auto reason=kimi_desktop::load(p.provider,token.value)) {
+                error=reply.empty()?reason:L"Kimi Code Desktop 未返回额度，请在桌面端检查登录和网络后刷新";
                 return {};
             }
         } else if (!token.load(p,*spec)) {
