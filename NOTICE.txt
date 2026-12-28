@@ -1,3 +1,5 @@
+Quota card, local usage pricing and pace projections adapted from CodexBar
+https://github.com/steipete/CodexBar
 Provider icons in assets/ (adapted from CodexBar, normalized for Direct2D)
 https://github.com/steipete/CodexBar/tree/main/Sources/CodexBar/Resources
 
