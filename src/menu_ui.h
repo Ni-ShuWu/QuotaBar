@@ -151,6 +151,24 @@ struct Item : Button {
     }
 };
 
+// The same menu can open from different controls. Carry its actual source
+// and distinguish a pointer release from keyboard activation.
+struct MenuSource {
+    Widget* widget;
+    bool pointer;
+};
+template<class Base>
+struct MenuTrigger : Base {
+    using Action=std::function<void(MenuSource)>;
+    Action open;
+    template<class Style>
+    MenuTrigger(Str label,Style style,Action action)
+        : Base(std::move(label),style,{}),open(std::move(action)) {}
+    void OnClick() override { if (this->enabled) open({this,true}); }
+    void OnActivate() override { if (this->enabled) open({this,false}); }
+};
+using PopupItem=MenuTrigger<Item>;
+
 // A shared selection plate stays continuous when the user changes direction.
 struct Switcher : View {
     motion::Track slot;
@@ -295,14 +313,14 @@ struct OverviewQuota final : Widget {
     int AccessibleType() const override { return UIA_TextControlTypeId; }
 };
 
-struct Tile : Button {
+struct Tile : MenuTrigger<Button> {
     ServiceIcon logo;
     int slot;
     const Switcher& row;
     double value=-1;
     ComPtr<IDWriteTextFormat> tileFont;
-    Tile(const Switcher& owner,int id,Str label,std::function<void()> cb)
-        : Button(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},slot(id),row(owner) {}
+    Tile(const Switcher& owner,int id,Str label,Action cb)
+        : MenuTrigger(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},slot(id),row(owner) {}
     micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(36)}; }
     void Paint(const Painter& p) override {
         const float x=(rect.left+rect.right)*0.5f,y=rect.top+10;
@@ -318,20 +336,24 @@ struct Tile : Button {
     }
 };
 
-struct HeadingRow : Button {
+struct HeadingRow : MenuTrigger<Button> {
     Str subtitle,plan,account;
     bool choose=false;
     bool refreshHit=false;
     std::function<void()> refresh;
-    HeadingRow(std::function<void()> cb,std::function<void()> reload)
-        :Button(L"",ButtonStyle::Subtle,std::move(cb)),refresh(std::move(reload)) {}
+    HeadingRow(Action cb,std::function<void()> reload)
+        : MenuTrigger(L"",ButtonStyle::Subtle,std::move(cb)),refresh(std::move(reload)) {}
     micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(37)}; }
     void OnPress(float,float y) override { refreshHit=y>=rect.top+20; }
     void OnClick() override {
         if (refreshHit || !choose) refresh();
-        else Button::OnClick();
+        else MenuTrigger::OnClick();
     }
-    void OnActivate() override { refreshHit=false; OnClick(); }
+    void OnActivate() override {
+        refreshHit=false;
+        if (!choose) refresh();
+        else MenuTrigger::OnActivate();
+    }
     void Paint(const Painter& p) override {
         if (hoverT>0) p.FillRound(rect,5,Fade(p.pal->textPrimary,hoverT*0.065f));
         const float x=rect.left+inset,y=rect.top,r=rect.right-inset;

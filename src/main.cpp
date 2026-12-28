@@ -3,6 +3,7 @@
 #include "windows_services.h"
 #include "popup_menu.h"
 #include "tray_meter.h"
+#include "tray_position.h"
 #include <commctrl.h>
 #include <map>
 #include <thread>
@@ -196,7 +197,7 @@ struct Panel final : Window {
     HICON original=nullptr,dynamicIcon=nullptr;
     bool demo=false, quitting=false, tray=false, menuOpen=false;
     ULONGLONG ignoreClickUntil=0;
-    POINT anchor{};
+    RECT anchor{},overflow{};
     RECT targetBox{};
     PointF slide{};
     motion::Track reveal, panelHeight, page{1};
@@ -274,14 +275,14 @@ struct Panel final : Window {
         switcher->SetLayout(layout);
         const wchar_t* names[]={L"Codex",L"Antigravity",L"总览",L"更多平台"};
         for (int i:order) {
-            tabs[i]=switcher->Add(new Tile(*switcher,i,names[i],[this,i]{
-                if (i==3 && (!selected[3] || service==3)) menu(selected[3]?Mode::Switch:Mode::Catalog);
+            tabs[i]=switcher->Add(new Tile(*switcher,i,names[i],[this,i](MenuSource source){
+                if (i==3 && (!selected[3] || service==3)) menu(selected[3]?Mode::Switch:Mode::Catalog,source);
                 else select(i);
             }));
             tabs[i]->slot=order[i];
         }
         Add(new menu_ui::Divider());
-        heading=Add(new HeadingRow([this]{ menu(Mode::Switch); },[this]{ refresh(); }));
+        heading=Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(); }));
         Add(new menu_ui::Divider());
         list=Add(new ScrollView());
         column=new AccountColumn();
@@ -291,7 +292,7 @@ struct Panel final : Window {
         list->content->SetLayout(column);
         Add(new menu_ui::Divider());
         quickAgy=Add(new menu_ui::Item(L"使用当前 Antigravity 登录…",Symbol::Key,[this]{ menu(Mode::CurrentAgy); }));
-        addButton=Add(new menu_ui::Item(L"添加账号…",Symbol::Key,[this]{ menu(Mode::Add); }));
+        addButton=Add(new PopupItem(L"添加账号…",Symbol::Key,[this](MenuSource source){ menu(Mode::Add,source); }));
         dashboard=Add(new menu_ui::Item(L"用量仪表盘",Symbol::Chart,[this]{
             if (service==3 && selected[3]) {
                 if (auto spec=qb::serviceFor(selected[3]->profile.provider)) openLink(qb::utf16(spec->dashboard).c_str());
@@ -304,7 +305,7 @@ struct Panel final : Window {
                 L"https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history");
         }));
         Add(new menu_ui::Divider());
-        settingsButton=Add(new menu_ui::Item(L"设置…",Symbol::None,[this]{ menu(Mode::Settings); }));
+        settingsButton=Add(new PopupItem(L"设置…",Symbol::None,[this](MenuSource source){ menu(Mode::Settings,source); }));
         Add(new menu_ui::Item(L"关于 QuotaBar",Symbol::None,[this]{ menu(Mode::About); }));
         Add(new menu_ui::Item(L"退出",Symbol::None,[this]{ quit(); }));
         if (demo) {
@@ -774,15 +775,25 @@ struct Panel final : Window {
         NOTIFYICONIDENTIFIER id{sizeof id,hwnd,icon.uID};
         return SUCCEEDED(Shell_NotifyIconGetRect(&id,&r)) && !IsRectEmpty(&r);
     }
+    void captureAnchor(bool click) {
+        RECT r{};
+        bool found=trayRect(r);
+        POINT pt{};
+        if ((click || !found) && GetCursorPos(&pt)) {
+            int radius=MulDiv(12,dpiapi::ForPoint(pt),96);
+            r=qb::clickedIcon(found?r:RECT{},pt,radius);
+        }
+        anchor=r;
+        overflow=qb::overflowAt(qb::iconCenter(anchor));
+    }
     void position(bool reveal=false) {
+        auto center=qb::iconCenter(anchor);
         MONITORINFO mi{sizeof mi};
-        if (!GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&mi)) return;
+        if (!GetMonitorInfoW(MonitorFromPoint(center,MONITOR_DEFAULTTONEAREST),&mi)) return;
         const auto& work=mi.rcWork;
-        const UINT scale=dpiapi::ForPoint(anchor);
+        const UINT scale=dpiapi::ForPoint(center);
         auto px=[scale](int dip){ return MulDiv(dip,scale,96); };
         const int gap=px(10);
-        const bool top=anchor.y<work.top;
-        const bool side=!top && anchor.y<work.bottom && (anchor.x<work.left || anchor.x>=work.right);
         const int width=std::min<int>(px(panelWidth),work.right-work.left-2*gap);
         // Measure the complete column once, then let it scroll within the cap.
         Room room{&fonts,&content->layout->spec,width*96.f/scale,0};
@@ -791,22 +802,12 @@ struct Panel final : Window {
         float requested=content->Measure(room).h.size;
         list->shrink=false;
         const int natural=int(std::ceil(requested*scale/96.f));
-        const int height=std::min<int>({px(710),natural,int(work.bottom-work.top)-(side?2:1)*gap});
+        auto placement=qb::placeTrayPanel(work,anchor,width,std::min(px(710),natural),scale,mi.rcMonitor,overflow);
+        targetBox=placement.box;
+        slide={placement.dx*10.f,placement.dy*10.f};
+        const int height=targetBox.bottom-targetBox.top;
         if (height<natural) column->gutter=ScrollBar::kSize+2;
-        // Only the edges away from the taskbar need a desktop margin.
-        int x=work.right-width-gap, y=top?work.top:work.bottom-height;
-        if (side) {
-            bool left=anchor.x<work.left;
-            x=left?work.left:work.right-width;
-            y=std::clamp<int>(anchor.y-height/2,work.top+gap,work.bottom-height-gap);
-            slide={left?-10.f:10.f,0};
-        } else {
-            if (top || anchor.y>=work.bottom)
-                x=std::clamp<int>(anchor.x-width/2,work.left+gap,x);
-            slide={0,top?-10.f:10.f};
-        }
-        targetBox={x,y,x+width,y+height};
-        if (Animations() && IsWindowVisible(hwnd) && !closing)
+        if (Animations() && !reveal && IsWindowVisible(hwnd) && !closing)
             panelHeight.To(float(height));
         else panelHeight.Set(float(height));
         placePanel(reveal);
@@ -872,9 +873,7 @@ struct Panel final : Window {
         }
         if (Animations()) reveal.To(1);
         else reveal.Set(1);
-        RECT r{};
-        if (trayRect(r)) anchor={(r.left+r.right)/2,(r.top+r.bottom)/2};
-        else GetCursorPos(&anchor);
+        if (IsRectEmpty(&anchor) || !tray) captureAnchor(false);
         updateSubtitle();
         for (auto m:meters) m->update(clockTime);
         position(true);
@@ -1031,7 +1030,7 @@ struct Panel final : Window {
             m.Item(L"退出 QuotaBar",glyph::kPower,L"",[this]{ command(3); });
         }
     }
-    void menu(Mode mode) {
+    void menu(Mode mode,MenuSource source={}) {
         if (menuOpen) return;
         if (mode==Mode::Add && service==0 && !demo) return command(4,1);
         if (mode==Mode::About || mode==Mode::CurrentAgy || (mode==Mode::Add && demo)) {
@@ -1048,17 +1047,22 @@ struct Panel final : Window {
         Menu::Anchor at;
         at.rightAligned=true;
         if (fromTray) {
+            if (IsRectEmpty(&anchor)) captureAnchor(true);
             if (IsWindowVisible(hwnd)) hideNow();
-            GetCursorPos(&at.at);
-            at.flip=at.at;
+            fly.trayIcon=anchor;
+            at.at=at.flip=qb::iconCenter(anchor);
         } else {
-            Widget* source=mode==Mode::Switch?static_cast<Widget*>(heading):
-                           mode==Mode::Catalog?static_cast<Widget*>(tabs[3]):mode==Mode::Add?addButton:settingsButton;
-            auto box=ScreenBox(source);
-            int gap=MulDiv(3,dpi,96);
-            at.at={box.right-gap,box.bottom+gap};
-            at.flip={box.left+gap,box.top-gap};
+            fly.sourceRow=ScreenBox(source.widget);
+            auto point=qb::iconCenter(fly.sourceRow);
+            // Use the release event, even if the cursor has moved while the
+            // menu is being built. Touch and pen report client DIPs too.
+            if (source.pointer) {
+                POINT click{std::lround(lastClickPoint.x*scale()),std::lround(lastClickPoint.y*scale())};
+                if (ClientToScreen(hwnd,&click) && PtInRect(&fly.sourceRow,click)) point=click;
+            }
+            at.at=at.flip=point;
         }
+        fly.overflow=overflow;
         menuOpen=true;
         fly.onClose=[this] { menuOpen=false; };
         fly.present(*this,at,[this,mode,fromTray](Menu& m){
@@ -1071,20 +1075,9 @@ struct Panel final : Window {
             else settingsChoices(m,fromTray);
         });
         if (!fly.Shown()) { menuOpen=false; return; }
-        if (!fromTray) {
-            // When opening upwards, keep the clicked row clear.
-            RECT outer{};
-            GetWindowRect(fly.hwnd,&outer);
-            int margin=MulDiv(int(Menu::kMargin),fly.dpi,96);
-            if (outer.top+margin<at.at.y-1) {
-                MONITORINFO mi{sizeof mi};
-                GetMonitorInfoW(MonitorFromPoint(at.at,MONITOR_DEFAULTTONEAREST),&mi);
-                fly.Translate(0,std::max(mi.rcWork.top-outer.top,at.flip.y-(outer.bottom-margin)));
-            }
-            if (mode==Mode::Switch)
-                for (int i=0;i<int(fly.rows.size());++i)
-                    if (fly.rows[i].checked) { fly.MoveHighlight(i); break; }
-        }
+        if (mode==Mode::Switch)
+            for (int i=0;i<int(fly.rows.size());++i)
+                if (fly.rows[i].checked) { fly.MoveHighlight(i); break; }
     }
     void command(int id,int choice=0) {
         menuOpen=true;
@@ -1187,6 +1180,8 @@ struct Panel final : Window {
             return true;
         }
         if (m!=trayMessage) return false;
+        // Capture before closing a menu or changing focus hides the flyout.
+        if (l==WM_LBUTTONUP || l==WM_RBUTTONUP) captureAnchor(true);
         if (l==WM_LBUTTONUP) {
             choices.Close(); trayChoices.Close();
             if (!closing && IsWindowVisible(hwnd)) dismiss();
