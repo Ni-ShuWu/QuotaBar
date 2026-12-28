@@ -1,0 +1,32 @@
+name: Linux
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tray:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt and X11 test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-qpa-plugins ninja-build xvfb xauth
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQUOTABAR_BUILD_LINUX=ON
+          cmake --build build --parallel 2
+      - name: Test parsers and render an offline panel
+        run: |
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$PWD/stage/QuotaBar" --strip
+          xvfb-run -a ./stage/QuotaBar/bin/quotabar --self-test
+      - name: Package
+        run: tar -C stage -czf QuotaBar-linux-x86_64.tar.gz QuotaBar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuotaBar-linux-x86_64
+          path: QuotaBar-linux-x86_64.tar.gz
+          if-no-files-found: error
