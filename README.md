@@ -1,14 +1,23 @@
 # QuotaBar
 
-Windows 11 原生多账号额度面板，支持 Codex 和 Google Antigravity。C++20 + Micula，单个 x64 EXE，目标小于 1,000,000 字节。无需 WebView2、WSL 或 .NET。Antigravity 查询另需官方 agy.exe。
+Windows 11 原生多账号额度面板，支持 Codex 和 Google Antigravity。C++20 + Micula，单个 x64 EXE，目标小于 1,000,000 字节。无需 WebView2、WSL 或 .NET。Antigravity 可读取本机 Context Viewer 账号池，CLI 模式另需官方 agy.exe。
 
 ## 账号总览
 
-- 每个登录目录独立查询，每五分钟更新，单个账号失败不影响其他账号。点击「全部刷新」可立即查询，进行中的请求不会重复启动。
-- 「紧凑」同屏比较各账号、各模型组的 5 小时和每周剩余百分比。「详情」显示进度条、倒计时和本地重置时间。破折号表示没有可识别的数据。
-- 关闭或按 Esc 收到托盘，左键切换面板，右键刷新或退出。托盘提示只摘录每个账号的第一个模型组，过长会截断。
-- QuotaBar.exe --demo 使用两组 Codex 和两组 Antigravity 模拟数据，不读取登录文件、不启动 CLI、不联网。
-- 「移除」仅移除监控记录，不注销或删除登录文件。注册表 HKCU\Software\QuotaBar 的 Profiles 只保存目录与 CLI 位置。名称取自目录名，同一服务请用不同名称。账号按登录目录区分，无法检测不同目录是否登录了相同账号。
+- 正常启动后常驻 Windows 通知区域。左键点击托盘图标展开额度面板，面板紧贴任务栏边缘，再次点击、点击面板外或按 Esc 收起。图标可能在任务栏的「显示隐藏的图标」里，可拖到托盘常显区域。
+- 点击顶部图标或按左右方向键切换 Codex、Antigravity 和「总览」。同一服务添加多个账号后，点击账号名切换。总览可同时比较全部账号和模型组。每五分钟独立更新，单个账号失败不影响其他账号。点击更新时间、按 F5 或右键托盘选择「立即刷新」均可立即查询。
+- 「添加账号」跟随当前标签页，设置菜单和托盘菜单也沿用当前选择。Codex 页直接打开登录目录选择器，移除过默认账号后也可在设置中恢复。Antigravity 页仅显示本机登录、新建独立账号和导入已有目录。总览页按服务分组显示全部入口。
+- 账号切换、添加和移除、设置及托盘右键菜单均跟随面板主题。默认浅色，可在「设置」里勾选「跟随系统深浅色」。菜单打开时可用方向键浏览，Enter 选择，Esc 逐级返回。
+- 展开、收起、切换服务和更新额度时会平滑过渡。动画跟随 Windows「设置 → 辅助功能 → 视觉效果 → 动画效果」，关闭后直接显示最终状态。
+- 总览使用顶部同款图标区分服务，绿色「使用中」表示 Context Viewer 当前登录的账号。Antigravity 各模型的 5 小时和每周额度按列对齐。
+- 「设置 → 隐藏 Claude 额度」默认关闭。开启后对所有 Antigravity 账号生效，隐藏 Claude 及与 GPT 共用的额度组，独立 GPT 组仍显示。详情、总览、顶部和托盘摘要同步更新，不改变额度采集和本地快照。
+- 托盘图标显示所选账号各可见模型组中每个周期剩余最少的额度。有两个周期时上方是 5 小时、下方是每周，只有一个周期时仅显示一条。总览下优先显示当前 Codex 账号。悬停查看各账号的周期摘要，过长会截断。0% 仍是有效数据。
+- 「设置」或托盘右键菜单可移除账号、切换剩余量与已用量、切换倒计时与本地重置时间。每周窗口经过至少 3% 且重置时间有效时，显示已用百分比与本周已过时间百分比之差。按七天均匀消耗估算，不采集用量历史。
+- 「用量仪表盘」和「服务状态」通过默认浏览器打开相应网站，使用浏览器自身的登录状态。不会把所选账号的凭据传给浏览器。
+- `QuotaBar.exe --demo` 会展开一次面板，使用两组 Codex 和两组 Antigravity 模拟数据，其中首个账号只有周额度。不读取登录文件、不启动 CLI、不联网。
+- 「移除」仅移除监控记录，不注销或删除登录文件。注册表 HKCU\Software\QuotaBar 的 Profiles 保存目录、CLI 位置与各账号的数据源，Display 保存显示偏好。名称取自目录名，同一服务请用不同名称。账号按登录目录区分，无法检测不同目录是否登录了相同账号。
+
+菜单布局和交互参考 [CodexBar](https://github.com/steipete/CodexBar)，服务图标取自其 MIT 许可资源，见 [NOTICE.txt](NOTICE.txt)。
 
 ## Codex
 
@@ -24,12 +33,42 @@ codex login
 
 ## Google Antigravity
 
-1. 安装支持 [agy usage --json](https://antigravity.google/docs/cli/commands/usage/) 的官方 Antigravity CLI（1.5.22 或更新版本）。
-2. 在「添加账号 → Antigravity」选一个独立的本地空文件夹，例如 D:\Accounts\google-work。首次添加时选择可信的官方 agy.exe，确认后在 CLI 中完成 agy login。回到面板点击「全部刷新」。
-3. 下一账号重复以上步骤，使用另一个文件夹。已有独立文件登录的用户可直接选择包含 .gemini 的 HOME 目录，不要选择 .gemini 本身。
-4. 不同模型组分开显示，不对组内模型求和。目前仅显示 CLI 提供的 5 小时和周百分比，不将次数或其他周期转换成百分比。
+### Context Viewer 账号池
 
-每个账号用独立子进程和 HOME / USERPROFILE，设置 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1，仅在检测到该目录的 .gemini\antigravity-cli\antigravity-oauth-token 或带 -unified 后缀的文件时查询。QuotaBar 不读取 Google 令牌内容，不使用默认系统登录兜底。登录、令牌存储与更新、CLI 日志均由 agy 自行处理。请使用私有目录，避免云盘同步。文件存储开关未公开，可能随 CLI 版本变化。usage 不返回身份，请对照各登录窗口验证账号。不会自动切换 IDE 或轮换账号。
+安装 [Antigravity Context Viewer](https://github.com/elvisc06/antigravity-context-viewer) 并在插件里添加账号后，QuotaBar 默认显示本机账号池。点击 Antigravity 页的账号名切换查看，菜单里的勾选表示正在查看的账号，「使用中」和标题旁的 ● 标记插件当前账号，切换查看不会更改 Desktop 登录。邮箱部分隐藏，账号增删和登录仍在插件中管理。可在「设置 → Antigravity · Context Viewer」关闭「显示本地账号池」。
+
+- 每 5 秒检查一次本地文件变化，按插件快照原始采集时间标记过期。F5、点击更新时间或托盘「立即刷新」默认仅重新读取插件缓存。CLI 与独立账号保留各自的刷新方式，不根据邮箱猜测是否与账号池重复。
+- 支持 %LOCALAPPDATA%\AntigravityContextMeter（或本地 AG_METER_STATE_DIR）的 accounts_state_v1.json 与 quota_intervals_v1.json。旧版使用 accounts_v1.json，该文件可能同时含登录信息。程序在内存中就地解析，清除输入缓冲区，仅保留脱敏标识、账号状态及额度显示数据，不读取凭据保险库，不将插件账号复制到 QuotaBar 目录或注册表。
+- **主动请求默认关闭**。在「设置 → Antigravity · Context Viewer → 允许手动刷新时主动请求额度」确认本机 Node.js 和插件模块路径后，手动刷新会通过已安装插件的 `refresh_quota` 操作核对整个账号池。每次至少间隔 60 秒，超时 120 秒。启动、定时检查、「仅重新读取本地快照」不会触发该操作。
+- 主动请求需要安装可用的 Node.js 和带有 lib\meter-accounts.js 的插件。程序从插件 installation.json 的 cliPath 定位模块。只对可信的本地安装启用，授权路径记录在 HKCU\Software\QuotaBar 的 ViewerBridge，路径变化后需重新确认。该接口属于插件内部实现，版本变化可能影响兼容性。
+- 插件会按自己的直查许可、账号状态和限流策略决定是否向 Google 发起请求，并可能更新其缓存与认证状态。若提示未允许直查，请核对 Context Viewer 的备用账号直查选项。QuotaBar 不强制覆盖该选项，失败时保留可用快照。
+
+### 使用本机登录
+
+1. 需要 [Antigravity CLI 1.5.22 或更高版本](https://antigravity.google/docs/cli/commands/usage/)。[Google 的统一登录](https://antigravity.google/docs/install/?tab=cli)支持在本机共享 Desktop 和 CLI 的登录，但 Desktop 安装目录不一定包含 agy.exe。Gemini API Key 不支持 usage。
+2. 切到 Antigravity，点击「使用当前 Antigravity 登录…」，或在「添加 Antigravity 账号」中选「使用当前登录」。确认 CLI 的路径后，QuotaBar 调用 `agy --version` 和 `agy usage --json`，跟随 CLI 当前登录，无须复制凭据。程序只显示「当前登录」，usage 不提供邮箱，切换登录后请手动刷新。
+3. 优先复用已确认的 CLI 路径。首次添加时检查 ANTIGRAVITY_CLI_PATH、%APPDATA%\QuotaBar\Antigravity\bin\agy.exe、%LOCALAPPDATA%\agy\bin\agy.exe、用户目录下的 .local\bin 和 PATH，也可以手动选择。QuotaBar 本身不会自动安装 CLI。
+4. 需要登录时可在「设置 → Antigravity · 账号名 → 登录此账号」启动官方 CLI。后台查询不执行 login，也不读取 Google 登录凭据内容。
+
+### 独立账号
+
+- 「添加 Antigravity 账号 → 新建独立账号」自动创建 `%APPDATA%\QuotaBar\Antigravity\Profiles\Account-01` 等新目录，并打开 agy login。完成后按 F5。已有独立账号可用「导入已有目录」选择包含 .gemini 的 HOME 目录。旧版已保存的账号继续使用原路径。
+- 独立账号仅在子进程中设置 HOME、USERPROFILE 和 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1。只在对应目录下存在 .gemini\antigravity-cli\antigravity-oauth-token 或其 -unified 版本时查询。该开关未公开，CLI 升级可能改变行为，请对照各自的 CLI 会话核对登录。独立查询失败时不会改查默认账号。请避免将账号目录同步到公共位置。
+- 工作目录和快照在 `%APPDATA%\QuotaBar\Antigravity` 下按目录区分。当前登录仍沿用官方 CLI 的用户设置和系统凭据管理。移除监控记录不会清除 CLI 数据。
+
+### 额度来源与 statusLine
+
+在「设置 → Antigravity · 账号名」为当前选中的 Antigravity 账号单独选择来源。
+
+- **自动** 优先调用 CLI，失败时显示该目录最近的快照、原始采集时间和失败原因。切换 Google 登录后旧快照可能属于之前的登录，请等新事件更新。
+- **仅查询 CLI** 每五分钟查询一次。版本检查限时 3 秒，整个查询限时 90 秒，输出上限 1 MiB。
+- **仅读取 statusLine 快照** 不启动 CLI 或发起额度请求。约每两秒检查快照是否变化，退出 agy 后仍可查看。
+
+如需[官方 statusLine](https://antigravity.google/docs/cli/statusline/)，先将 QuotaBar.exe 放到固定位置。在对应账号子菜单选择「启用 statusLine 回调…」，确认修改该账号的 `.gemini\antigravity-cli\settings.json`。当前登录位于 %USERPROFILE% 下，独立账号在各自的 HOME 下。仅支持标准 JSON，会重新排版，保留其他设置，不覆盖已有第三方回调。选择「打开此账号的 agy」启动新的交互会话，等待第一条带额度的事件。移动或升级 EXE、更换回调或移除账号前，先用原程序「移除 statusLine 回调…」。
+
+回调 `--antigravity-statusline <账号目录标识>` 从标准输入接收最多 1 MiB 的事件，正常时不输出内容。只保存额度项、重置时间和采集时间至 Snapshots 目录。空事件、错误输入和更早的事件不会覆盖快照，相同内容在一分钟内合并。原始会话和提示词不写入快照。
+
+解析支持 usage 成功响应和直接的 groups、summary 或 response 数据，识别蛇形、驼峰及嵌套额度字段。各模型组单独显示，缺失或停用的窗口不显示百分比。周额度用尽导致 5 小时窗口停用时会提示。没有有效重置时间时只显示额度。statusLine 的剩余数量按实际数值显示，不换算为百分比。
 
 测试目录里的模拟 agy.exe 只用于离线验证，不能用于实际登录。排查问题时不要公开凭据、请求头或原始响应。
 

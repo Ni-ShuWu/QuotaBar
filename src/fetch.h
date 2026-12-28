@@ -58,7 +58,7 @@ struct Secret {
 inline Usage fetch(const std::wstring& home) {
     using Http = std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
     Usage fail{{},{},L"连接失败，请检查网络后重试"};
-    Http session(WinHttpOpen(L"QuotaBar/0.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Http session(WinHttpOpen(L"QuotaBar/0.3",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         nullptr,nullptr,0),WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(),5000,5000,8000,10000)) return fail;
     Http host(WinHttpConnect(session.get(),L"chatgpt.com",443,0),WinHttpCloseHandle);
