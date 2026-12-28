@@ -13,7 +13,7 @@ Linux 版使用 Qt 6 托盘，和 Windows 版共用 C++ 额度解析器。发行
 在 Ubuntu 24.04 上，将压缩包保存为 `QuotaBar-linux-x86_64.tar.gz`，进入下载目录运行以下命令。
 
 ```sh
-sudo apt install libqt6widgets6 libqt6network6 libqt6svg6 qt6-qpa-plugins ca-certificates fonts-noto-cjk
+sudo apt install libqt6widgets6 libqt6network6 libqt6svg6 libxcb1 qt6-qpa-plugins ca-certificates fonts-noto-cjk
 tar -xzf QuotaBar-linux-x86_64.tar.gz
 ./QuotaBar/bin/quotabar --demo
 ```
@@ -22,6 +22,13 @@ tar -xzf QuotaBar-linux-x86_64.tar.gz
 
 - 左键托盘图标切换面板。顶部前三个标签可以分别指定供应商。左键查看额度，右键更换该位置的供应商。空标签也可以左键选择平台。选中另一标签上的供应商时，两个位置会互换。排列自动保存，第四个标签固定为「总览」。
 - 点击账号名可切换同一供应商的账号或选择「移除当前账号…」，在「总览」中点击「添加账号」可以选择来源。「设置」可移除账号、切换已用与剩余额度、隐藏 Antigravity 的 Claude 分组。托盘右键菜单也保留添加和移除入口。
+- 拖动顶部前三个标签可以交换位置，滚轮切换已有账号的标签与总览。点击总览中的账号可临时查看详情，点击返回箭头、总览或按 Esc 回到之前的滚动位置。右键账号可刷新、固定到标签、固定托盘读数、重命名或移除。重命名仅修改本机显示名称。
+- 点击底部图钉可临时保持面板展开，收起面板后解除。固定托盘读数是独立设置，在「设置 → 托盘显示账号」选择账号或「跟随面板」。「…」中可刷新全部、查看适用的服务状态、查看版本或退出。
+- 在设置中打开「隐私模式」可隐藏账号名称和金额。隐私模式用于面板展示，不能保护外部网站和文件选择器中的内容。「紧凑模式」会收起进度说明和费用统计，可按需展开 Codex 统计。
+- 悬停进度条查看剩余额度、按进度应剩额度、差值、预计耗尽时间和具体重置时间。单击重置时间可切换这一行的日期和倒计时。进度颜色配合文字表示用量状态，不发送额度通知。
+- 刷新失败时保留本次运行中上次成功的结果，显示过期标记和成功时间。点击「重新查询」重试。
+- 点击时间刷新当前账号。报告按整份文件重读，总览的刷新按钮和 F5 刷新全部。
+- X11 下可在「设置 → 全局快捷键」注册组合键，默认关闭。Wayland 下先启动 QuotaBar，从该对话框复制带完整路径的 `quotabar --toggle` 命令，粘贴到桌面环境的自定义快捷键设置中。命令仅切换当前用户会话中已运行的面板。
 - 「设置 → 外观」默认选择「跟随系统」，收到 Qt 应用调色板更新时自动切换。也可固定为「浅色」或「深色」。
 - 切换账号、添加账号和设置菜单对准点击处向上展开，上方空间不足时会向下展开或滚动。用 Tab 聚焦相应按钮，按 Enter、空格或方向下键时，菜单对准按钮中央。子菜单贴着当前行展开，鼠标斜向进入时会保留原菜单。方向键可浏览选项，Esc 关闭菜单或返回额度面板。
 - 每 5 分钟刷新已添加的来源。可随时点击更新时间或按 F5。托盘模式按 Esc 收起。
@@ -56,7 +63,7 @@ Qt 设置默认位于 `~/.config/QuotaBar/QuotaBar.conf`（或相应的 `$XDG_CO
 需要 CMake 3.24+、C++20 编译器和 Qt 6.2+。首次配置会下载校验过的 yyjson 源码。在 Ubuntu 24.04 上运行
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev qt6-qpa-plugins
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libxcb1-dev qt6-qpa-plugins
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure

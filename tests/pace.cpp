@@ -1,7 +1,14 @@
 #include "pace.h"
+#include "quota_presentation.h"
 #define CHECK(a) do { if (!(a)) { std::printf("Failed at line %d\n",__LINE__);return 1; } } while(0)
 int main() {
     using namespace qb;
+    CHECK(quotaTone(5,Pace{95,0,0})==QuotaTone::Normal);
+    CHECK(quotaTone(2,Pace{35,63,900})==QuotaTone::Critical);
+    CHECK(quotaTone(50,Pace{30,20,7200})==QuotaTone::Tight);
+    CHECK(quotaTone(0,std::nullopt)==QuotaTone::Critical);
+    CHECK(privateAmount("2 USD · 10%") && privateAmount("¥ 23") && privateAmount("180.5"));
+    CHECK(!privateAmount("33.33%") && !privateAmount("5h 约 13 / 20 次"));
     constexpr int64_t week=604800,now=1780000200;
     CHECK(!pace({20,now},10080,now));
     CHECK(!pace({20,now+week-100},10080,now));

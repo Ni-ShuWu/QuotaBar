@@ -5,6 +5,7 @@
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
+#include <QtGui/QPainter>
 #include <QtGui/QScreen>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
@@ -36,6 +37,25 @@ class FlyMenu final : public QMenu {
     QPoint start,pending;
     int progress=0;
     bool tracking=false;
+    void paintEvent(QPaintEvent* e) override {
+        QMenu::paintEvent(e);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        for (auto action:actions()) {
+            auto remaining=action->property("remaining");
+            if (!remaining.isValid()) continue;
+            auto row=actionGeometry(action);
+            double n=remaining.toDouble();
+            QRectF bar(row.right()-65,row.bottom()-5,40,3);
+            p.setBrush(QColor(140,145,170,125));
+            p.drawRoundedRect(bar,1.5,1.5);
+            p.setBrush(action==activeAction()?QColor("white"):
+                QColor(n<10?"#dd645d":n<25?"#d99432":"#48ac86"));
+            bar.setWidth(bar.width()*n/100);
+            if (n>0) p.drawRoundedRect(bar,1.5,1.5);
+        }
+    }
     void resetAim() {
         dwell.stop();
         progress=0;
@@ -128,6 +148,7 @@ public:
 
 class MenuButton : public QPushButton {
     std::optional<QPoint> release;
+protected:
     void mouseReleaseEvent(QMouseEvent* e) override {
         if (e->button()==Qt::LeftButton) release=e->globalPosition().toPoint();
         QPushButton::mouseReleaseEvent(e);

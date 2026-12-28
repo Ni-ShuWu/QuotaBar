@@ -48,7 +48,7 @@ struct ViewerFile {
         data.resize(size.LowPart+YYJSON_PADDING_SIZE);
         DWORD n=0;
         if (!ReadFile(file.h,data.data(),size.LowPart,&n,nullptr) || n!=size.LowPart) return nullptr;
-        doc.reset(yyjson_read(data.data(),n,YYJSON_READ_INSITU|YYJSON_READ_ALLOW_BOM));
+        doc.reset(readJsonFile(data.data(),n,YYJSON_READ_INSITU));
         return yyjson_doc_get_root(doc.get());
     }
 };

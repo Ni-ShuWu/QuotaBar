@@ -1,10 +1,11 @@
 #pragma once
 #include "cost.h"
-#include "pace.h"
+#include "quota_presentation.h"
 #include "service_data.h"
 #include <optional>
 #include <QtCore/QDateTime>
 #include <QtCore/QLocale>
+#include <QtCore/QSet>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtWidgets/QFrame>
@@ -21,14 +22,14 @@ inline QString pct(double n) {
 struct OverviewLines {
     QStringList lines;
     std::optional<QString> lastGroup;
-    void add(const qb::Metric& m,bool used) {
+    void add(const qb::Metric& m,bool used,bool privacy=false) {
         auto line=QString::fromStdString(m.label);
         auto period=line.section(" · ",-1);
         auto group=line.section(" · ",0,-2);
         bool window=period=="5 小时" || period=="每周";
         auto entry=window?(period=="每周"?QString("7d"):QString("5h")):line;
         if (m.remaining>=0 && m.remaining<=100) entry+="  "+pct(used?100-m.remaining:m.remaining);
-        if (!m.text.empty()) entry+="  "+QString::fromStdString(m.text);
+        if (!m.text.empty()) entry+="  "+(privacy && qb::privateAmount(m.text)?QString("•••"):QString::fromStdString(m.text));
         if (window && lastGroup==group) lines.last()+="     "+entry;
         else lines.append(window && !group.isEmpty()?group+"   ·   "+entry:entry);
         if (window) lastGroup=group;
@@ -55,6 +56,7 @@ inline QString tokens(int64_t n) {
 
 class PaceMeter final:public QProgressBar {
     double marker;
+    qb::QuotaTone tone;
     void paintEvent(QPaintEvent*) override {
         bool selected=parentWidget()->property("highlighted").toBool();
         QPainter p(this);
@@ -62,7 +64,8 @@ class PaceMeter final:public QProgressBar {
         p.setPen(Qt::NoPen);
         p.setBrush(selected?QColor(255,255,255,66):QColor(130,135,160,74));
         p.drawRoundedRect(QRectF(rect()),3,3);
-        p.setBrush(selected?Qt::white:QColor("#49a3b0"));
+        p.setBrush(selected?Qt::white:tone==qb::QuotaTone::Critical?QColor("#e6595d"):
+                   tone==qb::QuotaTone::Tight?QColor("#dc9134"):QColor("#49a3b0"));
         if (value()>0) p.drawRoundedRect(QRectF(0,0,width()*double(value())/maximum(),height()),3,3);
         if (marker>=0 && marker<=100) {
             int x=std::clamp(qRound(width()*marker/100),1,std::max(1,width()-1));
@@ -71,13 +74,55 @@ class PaceMeter final:public QProgressBar {
         }
     }
 public:
-    PaceMeter(double amount,double position,const QString& name):marker(position) {
+    PaceMeter(double amount,double position,const QString& name,qb::QuotaTone level,const QString& tip)
+        :marker(position),tone(level) {
         setRange(0,1000);
         setValue(qRound(amount*10));
         setFixedHeight(6);
         setTextVisible(false);
         setAccessibleName(name);
-        if (marker>=0) setToolTip("时间进度对应的额度 · "+pct(marker));
+        setToolTip(tip);
+        setAccessibleDescription(tip);
+    }
+};
+
+class ResetLabel final:public QLabel {
+    QString id,absolute,relative;
+    QSet<QString>* overrides;
+    bool clockDefault,inverted;
+    void showTime() {
+        bool clock=clockDefault!=inverted;
+        setText(clock?absolute+" 重置":relative);
+        setToolTip(clock?relative:"点击切换显示 · "+absolute);
+        setAccessibleDescription("点击或按空格切换具体时间与倒计时");
+    }
+    void toggle() {
+        inverted=!inverted;
+        if (overrides) {
+            if (inverted) overrides->insert(id);
+            else overrides->remove(id);
+        }
+        showTime();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (e->button()==Qt::LeftButton && rect().contains(e->position().toPoint())) toggle();
+        else QLabel::mouseReleaseEvent(e);
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        if (e->key()==Qt::Key_Space || e->key()==Qt::Key_Return || e->key()==Qt::Key_Enter) toggle();
+        else QLabel::keyPressEvent(e);
+    }
+public:
+    ResetLabel(QString key,QString when,QString left,bool clock,QSet<QString>* state)
+        :id(std::move(key)),absolute(std::move(when)),relative(std::move(left)),overrides(state),
+         clockDefault(clock),inverted(state && state->contains(id)) {
+        setObjectName("resetTime");
+        setProperty("role","metric");
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        setTextFormat(Qt::PlainText);
+        setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        showTime();
     }
 };
 
@@ -141,7 +186,9 @@ public:
 
 class QuotaCard final:public QFrame {
     QVBoxLayout* box;
-    bool hoverEnabled;
+    bool hoverEnabled,compact,privacy;
+    QSet<QString>* resetOverrides;
+    int ordinal=0;
     void select(bool state) {
         if (property("highlighted").isValid() && property("highlighted").toBool()==state) return;
         setProperty("highlighted",state);
@@ -162,11 +209,12 @@ class QuotaCard final:public QFrame {
         return value;
     }
 public:
-    explicit QuotaCard(bool hover):hoverEnabled(hover) {
+    explicit QuotaCard(bool hover,bool small=false,bool hide=false,QSet<QString>* state=nullptr)
+        :hoverEnabled(hover),compact(small),privacy(hide),resetOverrides(state) {
         setObjectName("quota");
         box=new QVBoxLayout(this);
-        box->setContentsMargins(14,8,14,10);
-        box->setSpacing(6);
+        box->setContentsMargins(14,compact?4:8,14,compact?6:10);
+        box->setSpacing(compact?4:6);
         select(false);
     }
     void addMetric(const qb::Metric& m,bool used,int workdays,const qb::PaceHistory* history,int64_t now,bool clockTime) {
@@ -174,36 +222,51 @@ public:
         bool valid=m.remaining>=0 && m.remaining<=100;
         double value=used?100-m.remaining:m.remaining;
         auto title=QString::fromStdString(m.label);
+        auto resetKey=QString::number(ordinal++)+"/"+title;
         if (valid) title+=QString(used?" 已用 ":" 剩余 ")+pct(value);
         auto line=new QHBoxLayout;
         line->addWidget(text(title,"title"),1);
-        if (m.reset>0) {
-            auto date=QDateTime::fromSecsSinceEpoch(m.reset);
-            auto relative=m.reset>now?duration(m.reset-now)+"后重置":"重置时间已过";
-            auto reset=text(clockTime?date.toString("MM/dd HH:mm 重置"):relative);
-            reset->setWordWrap(false);
-            reset->setToolTip(clockTime?relative:date.toString("yyyy-MM-dd HH:mm"));
-            line->addWidget(reset);
-        }
+        auto date=QDateTime::fromSecsSinceEpoch(m.reset);
+        if (m.reset>now)
+            line->addWidget(new ResetLabel(resetKey,date.toString("MM/dd HH:mm"),duration(m.reset-now)+"后重置",
+                                           clockTime,resetOverrides));
+        else if (m.reset>0) line->addWidget(text("等待重置"));
         box->addLayout(line);
         if (valid) {
             auto pace=qb::pace({m.remaining,m.reset},m.paceMinutes(),now,workdays,history);
             double marker=pace?(used?pace->expectedUsed:100-pace->expectedUsed):-1;
-            box->addWidget(new PaceMeter(value,marker,title));
+            auto tone=qb::quotaTone(m.remaining,pace);
+            QString tip="实际剩余  "+pct(m.remaining),note;
             if (pace) {
-                int delta=pace->deficit;
-                QString note=delta==0?"用量符合进度":QString(delta>0?"超出进度 %1%":"低于进度 %1%").arg(std::abs(delta));
-                if (!m.remaining) note+=" · 已用尽";
-                else if (pace->runsOutIn>0) note+=" · 预计 "+duration(pace->runsOutIn)+"后用尽";
-                else note+=" · 可用至重置";
-                box->addWidget(text(note));
-                if (pace->risk>=0) box->addWidget(text("历史耗尽概率 "+pct(std::round(pace->risk*100))));
-            }
+                auto expected=100-pace->expectedUsed,diff=m.remaining-expected;
+                tip+="\n按进度应剩  "+pct(expected);
+                tip+=QString("\n剩余差值  %1%2 个百分点").arg(diff>=0?"+":"").arg(diff,0,'f',1);
+                if (tone==qb::QuotaTone::Critical) note=m.remaining?"即将用尽":"额度已用尽";
+                else if (tone==qb::QuotaTone::Tight) note="用量紧张";
+                else if (pace->deficit==0) note="进度正常";
+                else note=QString("节余 %1 个百分点").arg(-pace->deficit);
+                if (!m.remaining) tip+="\n额度已用尽";
+                else if (pace->runsOutIn>0) {
+                    note+=" · 预计 "+duration(pace->runsOutIn)+"后用尽";
+                    tip+="\n预计用尽  "+QDateTime::fromSecsSinceEpoch(now+pace->runsOutIn).toString("MM/dd HH:mm");
+                } else {
+                    note+=" · 可用至重置";
+                    tip+="\n预计可用至重置";
+                }
+                if (pace->risk>=0) tip+="\n历史耗尽概率  "+pct(std::round(pace->risk*100));
+            } else if (!m.remaining) note="额度已用尽";
+            else if (tone==qb::QuotaTone::Tight) note="剩余额度较低";
+            if (m.reset>0) tip+="\n重置时间  "+date.toString("yyyy-MM-dd HH:mm");
+            if (m.reset>now) tip+="\n点击重置时间切换显示";
+            if (!pace && !note.isEmpty()) tip+="\n"+note;
+            box->addWidget(new PaceMeter(value,marker,title,tone,tip));
+            if (!compact && !note.isEmpty()) box->addWidget(text(note));
         }
-        if (!m.text.empty()) box->addWidget(text(QString::fromStdString(m.text)));
+        if (!m.text.empty() && (!compact || !valid || m.blocked))
+            box->addWidget(text(privacy && qb::privateAmount(m.text)?QString("•••"):QString::fromStdString(m.text)));
     }
     void subscription(const qb::Subscription& s) {
-        if (!s) return;
+        if (!s || compact) return;
         auto when=s.expiresAt?s.expiresAt:s.renewsAt?s.renewsAt:s.activeUntil;
         auto date=QDateTime::fromSecsSinceEpoch(when,s.dateOnly?Qt::UTC:Qt::LocalTime);
         QString caption=s.expiresAt?"套餐到期":s.renewsAt?"下次续订":"套餐有效期至";
@@ -212,8 +275,8 @@ public:
         value->setObjectName("subscriptionDate");
         box->addWidget(value);
     }
-    void costs(const qb::CostSummary& costs) {
-        if (costs.latest.date.empty()) return;
+    void costs(const qb::CostSummary& costs,bool expanded=false) {
+        if ((compact && !expanded) || privacy || costs.latest.date.empty()) return;
         box->addSpacing(6);
         auto grid=new QGridLayout;
         grid->setHorizontalSpacing(10);

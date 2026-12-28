@@ -274,7 +274,7 @@ inline void append(std::vector<ImportedService>& out,yyjson_val* entry) {
 
 inline std::vector<ImportedService> decodeCodexBar(std::string_view raw) {
     if (raw.empty() || raw.size()>16*1024*1024) return {};
-    Doc doc(yyjson_read(raw.data(),raw.size(),YYJSON_READ_ALLOW_BOM),yyjson_doc_free);
+    Doc doc(readJsonFile(raw.data(),raw.size()),yyjson_doc_free);
     if (!doc) return {};
     auto root=yyjson_doc_get_root(doc.get());
     std::vector<ImportedService> out;

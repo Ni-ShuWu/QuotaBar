@@ -116,7 +116,7 @@ struct AccountForm final : View {
     KeyField* key;
     FormButton *local,*manual,*env,*cancel,*submit;
     std::function<void()> resize,save,back;
-    bool renamed=false,detected=false;
+    bool renamed=false,detected=false,editingName=false;
     Str error;
     motion::Track slot;
     static constexpr float methodsTop=147;
@@ -143,6 +143,9 @@ struct AccountForm final : View {
         submit=Add(new FormButton(L"添加账号",FormButton::Submit,[this]{save();}));
     }
     void begin(qb::ServiceSetup initial) {
+        editingName=false;
+        manual->visible=env->visible=true;
+        submit->SetLabel(L"添加账号");
         setup=std::move(initial);
         renamed=false;
         detected=setup.kimi() && setup.method==AuthMethod::Local;
@@ -151,6 +154,17 @@ struct AccountForm final : View {
         local->SetLabel(setup.kimi()?L"桌面登录":L"本机登录");
         SetAccessibleName(L"添加 "+qb::utf16(setup.spec->name)+L" 账号");
         choose(setup.method,false);
+    }
+    void rename(const Str& platform,const Str& label,int icon) {
+        editingName=true;
+        key->reset();
+        error.clear();
+        local->visible=manual->visible=env->visible=key->visible=false;
+        submit->SetLabel(L"保存");
+        logo=ServiceIcon{icon};
+        SetAccessibleName(L"重命名 · "+platform);
+        name->SetText(label);
+        InvalidateLayout();
     }
     void message(Str reason) {
         if (error==reason) return;
@@ -176,7 +190,7 @@ struct AccountForm final : View {
     }
     bool Animating() const override { return slot.Moving() || View::Animating(); }
     void Tick(float dt) override { View::Tick(dt); slot.Step(dt,.16f,motion::InOut); }
-    float footer() const { return detailsTop+(manual->chosen?74:54)+(error.empty()?0:36); }
+    float footer() const { return (editingName?130:detailsTop+(manual->chosen?74:54))+(error.empty()?0:36); }
     micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(footer()+51)}; }
     float segmentWidth() const { return (Width(rect)-6)/(setup.local?3:2); }
     void arrange(const RectF& box) {
@@ -202,9 +216,14 @@ struct AccountForm final : View {
         p.StrokeRound({l,t+11,l+36,t+47},10,Fade(fg,.13f));
         logo.draw(p,l+18,t+29,22,fg);
         line(GetAccessibleName(),10,p.font->subtitle,fg,46);
+        line(L"账号名称",58,p.font->body,Fade(fg,.88f));
+        if (editingName) {
+            line(L"仅更改本机显示名称，留空恢复默认",28,p.font->caption,muted,46);
+            if (!error.empty()) line(error,119,p.font->caption,muted);
+            return;
+        }
         p.Text(glyph::kLock,{l+46,t+28,l+60,t+47},p.font->iconSmall,muted);
         line(qb::utf16(setup.spec->host),28,p.font->caption,muted,60);
-        line(L"账号名称",58,p.font->body,Fade(fg,.88f));
         line(L"授权方式",124,p.font->body,Fade(fg,.88f));
         float y=t+methodsTop;
         p.FillRound({l,y,r,y+36},8,p.pal->dark?Rgb(0x0B0D20,.34f):Rgb(0xffffff,.52f));

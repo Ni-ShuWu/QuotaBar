@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(QuotaBar VERSION 0.5.12 LANGUAGES C CXX)
+project(QuotaBar VERSION 0.5.13 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
@@ -12,6 +12,8 @@ add_library(parser STATIC "${json_src_SOURCE_DIR}/src/yyjson.c")
 target_include_directories(parser PUBLIC "${json_src_SOURCE_DIR}/src" src)
 target_compile_definitions(parser PUBLIC YYJSON_DISABLE_FAST_FP_CONV=1)
 if(MSVC)
+  # Input files with a UTF-8 BOM are normalized before the strict JSON reader.
+  target_compile_definitions(parser PRIVATE YYJSON_DISABLE_NON_STANDARD=1 YYJSON_DISABLE_INCR_READER=1)
   target_compile_options(parser PRIVATE /O1 /Gy /Gw /GL)
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
 endif()
@@ -42,7 +44,8 @@ if(WIN32)
     gdi32 imm32 ole32 oleaut32 shell32 windowscodecs uuid advapi32)
   if(MSVC)
     # The tray UI uses no RTTI. Keep the single-file build below 1 MB.
-    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Gy;/Gw;/GL;/GR->")
+    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Ob2;/Oi;/Zc:inline;/Zc:throwingNew;/Gy;/Gw;/GL;/GR->")
+    target_compile_definitions(QuotaBar PRIVATE _USE_STD_VECTOR_ALGORITHMS=0)
     # Use Windows 10/11's inbox UCRT. Keep the C++ and compiler runtimes
     # linked into the executable so no Visual C++ redist is needed.
     target_link_options(QuotaBar PRIVATE /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO

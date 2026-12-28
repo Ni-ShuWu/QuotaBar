@@ -10,6 +10,12 @@
 
 namespace qb {
 using Doc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
+// Accept a single UTF-8 BOM only on the local files which permit it. Leave
+// the caller's writable padding in place for in-situ decoding.
+inline yyjson_doc* readJsonFile(const char* data,size_t size,yyjson_read_flag flags=0) {
+    if (size>=3 && std::string_view(data,3)=="\xEF\xBB\xBF") { data+=3; size-=3; }
+    return yyjson_read(data,size,flags);
+}
 inline Doc parse(std::string_view s) {
     return Doc(yyjson_read(s.data(), s.size(), 0), yyjson_doc_free);
 }

@@ -131,7 +131,7 @@ inline const wchar_t* configureCallback(const Profile& p,const Str& exe,bool ena
     std::string raw;
     if (existing && !readSmallFile(path,raw)) return L"无法读取 CLI 设置，已保留原文件。";
     if (!existing) raw="{}";
-    Doc source(yyjson_read(raw.data(),raw.size(),YYJSON_READ_NUMBER_AS_RAW|YYJSON_READ_ALLOW_BOM),yyjson_doc_free);
+    Doc source(readJsonFile(raw.data(),raw.size(),YYJSON_READ_NUMBER_AS_RAW),yyjson_doc_free);
     auto root=yyjson_doc_get_root(source.get());
     if (!yyjson_is_obj(root)) return L"CLI 设置不是标准 JSON 对象，已保留原文件。";
     auto line=yyjson_obj_get(root,"statusLine");

@@ -8,6 +8,18 @@ namespace menu_ui {
 // The same paint pass is installed on both levels of the flyout.
 struct ChoicePanel final : MenuPanel {
     Glass glass;
+    struct Quota {
+        double remaining=-1;
+        Str tip;
+        bool active=false;
+    };
+    std::vector<Quota> quotas;
+    Tip TipAt(float x,float y) const override {
+        int i=menu->RowAt(x,y);
+        if (i<0 || i>=int(quotas.size()) || quotas[i].tip.empty()) return {};
+        auto& row=menu->rows[i];
+        return {quotas[i].tip,{rect.left,rect.top+row.top,rect.right,rect.top+row.top+row.h},true};
+    }
     int progress=0;
     float pendingX=0,pendingY=0;
     POINT screenPoint(float x,float y) const {
@@ -47,7 +59,9 @@ struct ChoicePanel final : MenuPanel {
                 Invalidate();
             }
         }
+        int before=menu->hot;
         MenuPanel::OnPointerMove(x,y);
+        if (before!=menu->hot && !quotas.empty()) menu->TipChanged();
     }
     void OnPress(float x,float y) override {
         if (menu->SubShown()) {
@@ -100,13 +114,23 @@ struct ChoicePanel final : MenuPanel {
             }
             if (!row.shortcut.empty()) {
                 float w=std::ceil(p.font->Measure(p.font->caption,row.shortcut));
-                bool active=row.shortcut==L"使用中";
+                auto quota=i<int(quotas.size())?&quotas[i]:nullptr;
+                bool active=quota?quota->active:row.shortcut==L"使用中";
                 if (active) {
                     auto ink=hot?fg:Rgb(p.pal->dark?0x91E5B0:0x156139);
                     p.FillEllipse(right-w-8,cy,3,3,ink);
                     muted=ink;
                 }
-                p.Text(row.shortcut,{right-w,y,right+1,y+row.h},p.font->caption,muted);
+                if (quota && quota->remaining>=0) {
+                    auto amount=quota->remaining;
+                    w=std::max(w,46.f);
+                    aligned(p,row.shortcut,{right-w,y,right+1,cy+5},p.font->caption,muted);
+                    p.FillRound({right-w,cy+6,right,cy+9},1.5f,Fade(fg,0.17f));
+                    if (amount>0) {
+                        auto fill=hot?fg:Rgb(amount<=10?0xE96058:amount<=25?0xD7922B:0x46AF81);
+                        p.FillRound({right-w,cy+6,right-w+std::max(3.f,w*float(amount)/100),cy+9},1.5f,fill);
+                    }
+                } else p.Text(row.shortcut,{right-w,y,right+1,y+row.h},p.font->caption,muted);
                 right-=w+(active?19:10);
             }
             p.Text(row.text.Get(m.LanguageContext()),{left,y,right,y+row.h},
@@ -116,7 +140,17 @@ struct ChoicePanel final : MenuPanel {
     }
 };
 
+// Call immediately after adding an account row in the panel's FlyMenu.
+inline void accountMeter(Menu& menu,double remaining,Str tip,bool active=false) {
+    auto& quotas=static_cast<ChoicePanel*>(menu.panel)->quotas;
+    quotas.resize(menu.rows.size());
+    if (!(remaining>=0 && remaining<=100)) remaining=-1;
+    quotas.back()={remaining,std::move(tip),active};
+    menu.rows.back().shortcut=remaining>=0?L"剩余 "+percent(remaining):active?L"使用中":L"—";
+}
+
 struct FlyMenu final : Menu {
+    Tips tips{*this};
     RECT trayIcon{},overflow{},sourceRow{};
     POINT origin{};
     FlyMenu* parentMenu;
@@ -194,6 +228,7 @@ struct FlyMenu final : Menu {
         if (clip) Resize();
     }
     bool OnMessage(UINT msg,WPARAM key,LPARAM args) override {
+        if (msg==WM_SHOWWINDOW && !key && onHoverMoved) onHoverMoved(hovered,nullptr);
         if (msg==WM_CLOSE) { Close(); return true; }
         if (msg==WM_KEYDOWN && SubShown()) {
             if (key==VK_LEFT) { CloseSub(); return true; }
@@ -202,6 +237,7 @@ struct FlyMenu final : Menu {
         return Menu::OnMessage(msg,key,args);
     }
     void present(Surface& source,const Anchor& anchor,const std::function<void(Menu&)>& build) {
+        static_cast<ChoicePanel*>(panel)->quotas.clear();
         languageHost=&source;
         origin=anchor.at;
         OpenAt(build,anchor);
