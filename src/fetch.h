@@ -55,39 +55,43 @@ struct Secret {
         return true;
     }
 };
-inline Usage fetch(const std::wstring& home) {
+// All endpoints are fixed by compiled provider descriptors. Never forward auth on redirects.
+inline const wchar_t* request(const wchar_t* server,const wchar_t* path,const std::wstring& headers,
+                              std::string& body) {
     using Http = std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
-    Usage fail{{},{},L"连接失败，请检查网络后重试"};
-    Http session(WinHttpOpen(L"QuotaBar/0.3",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    auto fail=L"连接失败，请检查网络后重试";
+    Http session(WinHttpOpen(headers.find(L"User-Agent:")==std::wstring::npos?L"QuotaBar/0.4":nullptr,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         nullptr,nullptr,0),WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(),5000,5000,8000,10000)) return fail;
-    Http host(WinHttpConnect(session.get(),L"chatgpt.com",443,0),WinHttpCloseHandle);
+    Http host(WinHttpConnect(session.get(),server,443,0),WinHttpCloseHandle);
     if (!host) return fail;
-    Http req(WinHttpOpenRequest(host.get(),L"GET",L"/backend-api/wham/usage",
+    Http req(WinHttpOpenRequest(host.get(),L"GET",path,
         nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE),WinHttpCloseHandle);
     DWORD flags=WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_COOKIES;
     if (!req || !WinHttpSetOption(req.get(),WINHTTP_OPTION_DISABLE_FEATURE,&flags,sizeof flags)) return fail;
-    {
-        Secret auth;
-        if (!auth.load(home)) return {{},{},L"未找到有效登录，请运行 codex login"};
-        if (!WinHttpSendRequest(req.get(),auth.headers.c_str(),(DWORD)-1,nullptr,0,0,0)) return fail;
-    }
+    if (!WinHttpSendRequest(req.get(),headers.c_str(),DWORD(headers.size()),nullptr,0,0,0)) return fail;
     if (!WinHttpReceiveResponse(req.get(),nullptr)) return fail;
     DWORD code=0, size=sizeof code;
     if (!WinHttpQueryHeaders(req.get(),WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
                             nullptr,&code,&size,nullptr)) return fail;
-    if (code==401) return {{},{},L"登录已过期，请在 Codex 中重新登录"};
-    if (code==403) return {{},{},L"访问受限 (403)，请检查账号或网络"};
-    if (code==429) return {{},{},L"请求过于频繁，请稍后再试"};
-    if (code!=200) return {{},{},L"暂时无法获取额度，请稍后重试"};
-    std::string body;
+    if (code==401) return L"授权无效或已过期，请检查登录或密钥";
+    if (code==403) return L"访问受限 (403)，请检查账号或网络";
+    if (code==429) return L"请求过于频繁，请稍后再试";
+    if (code!=200) return L"暂时无法获取额度，请稍后重试";
     char buf[8192];
     for (;;) {
         DWORD n=0;
         if (!WinHttpReadData(req.get(),buf,sizeof buf,&n)) return fail;
-        if (!n) return decode(body,std::time(nullptr));
+        if (!n) return nullptr;
         if (body.size()+n>1024*1024) return fail;
         body.append(buf,n);
     }
+}
+inline Usage fetch(const std::wstring& home) {
+    Secret auth;
+    if (!auth.load(home)) return {{},{},L"未找到有效登录，请运行 codex login"};
+    std::string body;
+    if (auto error=request(L"chatgpt.com",L"/backend-api/wham/usage",auth.headers,body)) return {{},{},error};
+    return decode(body,std::time(nullptr));
 }
 }

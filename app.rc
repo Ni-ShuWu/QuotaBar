@@ -1,10 +1,24 @@
+#pragma code_page(65001)
+#include <windows.h>
 1 ICON "app.ico"
 101 RCDATA "NOTICE.txt"
 102 RCDATA "assets/codex.svg"
 103 RCDATA "assets/antigravity.svg"
+106 RCDATA "assets/claude.svg"
+107 RCDATA "assets/copilot.svg"
+108 RCDATA "assets/kimi.svg"
+109 RCDATA "assets/zai.svg"
+110 RCDATA "assets/minimax.svg"
+111 RCDATA "assets/deepseek.svg"
+112 RCDATA "assets/openrouter.svg"
+113 RCDATA "assets/siliconflow.svg"
+114 RCDATA "assets/clinepass.svg"
+115 RCDATA "assets/opencodego.svg"
+116 RCDATA "assets/gemini.svg"
+117 RCDATA "assets/cursor.svg"
 1 VERSIONINFO
-FILEVERSION 0,3,3,0
-PRODUCTVERSION 0,3,3,0
+FILEVERSION 0,4,0,0
+PRODUCTVERSION 0,4,0,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -14,7 +28,7 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "QuotaBar - Quota monitor"
    VALUE "ProductName", "QuotaBar"
-   VALUE "FileVersion", "0.3.3"
+   VALUE "FileVersion", "0.4.0"
    VALUE "OriginalFilename", "QuotaBar.exe"
   END
  END
@@ -22,4 +36,21 @@ BEGIN
  BEGIN
   VALUE "Translation", 0x409, 1200
  END
+END
+
+200 DIALOGEX 0, 0, 268, 176
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "添加平台"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "账号名称", -1, 12, 12, 52, 12
+    EDITTEXT 201, 67, 10, 188, 16, ES_AUTOHSCROLL
+    LTEXT "授权方式", -1, 12, 38, 52, 12
+    COMBOBOX 202, 67, 35, 188, 74, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "密钥", 206, 12, 64, 52, 12
+    EDITTEXT 203, 67, 61, 188, 16, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "", 204, 12, 86, 244, 29
+    LTEXT "", 205, 12, 117, 244, 22
+    DEFPUSHBUTTON "添加", IDOK, 137, 147, 56, 18
+    PUSHBUTTON "取消", IDCANCEL, 200, 147, 56, 18
 END

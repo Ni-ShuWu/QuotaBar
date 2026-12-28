@@ -12,10 +12,15 @@ struct Profile {
     Str home, exe;
     Source source=Source::Auto;
     Str viewerLabel;
+    Str provider,alias,reference,display;
+    bool imported=false;
+    bool extra() const { return !provider.empty(); }
+    int tab() const { return extra()?3:int(google()); }
+    Str platform() const { return extra()?(display.empty()?provider:display):google()?L"Antigravity":L"Codex"; }
     bool viewer() const { return !viewerLabel.empty(); }
     bool google() const { return viewer() || !exe.empty(); }
-    Str name() const { return viewer()?viewerLabel:home.empty()?(google()?L"当前登录":L"默认"):home.substr(home.find_last_of(L"\\/")+1); }
-    Str title() const { return (google()?L"Antigravity   /   ":L"Codex   /   ")+name(); }
+    Str name() const { return extra()?alias:viewer()?viewerLabel:home.empty()?(google()?L"当前登录":L"默认"):home.substr(home.find_last_of(L"\\/")+1); }
+    Str title() const { return platform()+L"   /   "+name(); }
 };
 inline bool local(const Str& path) {
     return path.size()>3 && path[1]==L':' && path[2]==L'\\' &&
@@ -32,7 +37,7 @@ inline bool agyLogin(const Str& home) {
 inline bool agyExe(const Str& path) {
     return local(path) && !_wcsicmp(path.c_str()+path.find_last_of(L'\\')+1,L"agy.exe") && fileExists(path);
 }
-inline Str pick(HWND hwnd,bool folder,const wchar_t* title) {
+inline Str pick(HWND hwnd,bool folder,const wchar_t* title,bool report=false) {
     IFileOpenDialog* dlg=nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dlg)))) return {};
     DWORD flags=0;
@@ -41,6 +46,7 @@ inline Str pick(HWND hwnd,bool folder,const wchar_t* title) {
                     (folder?FOS_PICKFOLDERS:FOS_FILEMUSTEXIST));
     dlg->SetTitle(title);
     COMDLG_FILTERSPEC filter{L"Antigravity CLI",L"agy.exe"};
+    if (report) filter={L"CodexBar JSON",L"*.json"};
     if (!folder) dlg->SetFileTypes(1,&filter);
     Str path;
     IShellItem* item=nullptr;
@@ -68,6 +74,16 @@ inline std::vector<Profile> loadProfiles() {
         i+=line.size()+1;
         auto pos=line.find(L'|');
         if (pos==Str::npos) continue;
+        if (line.starts_with(L"@")) {
+            auto second=line.find(L'|',pos+1);
+            if (pos<2 || second==Str::npos || second==pos+1) continue;
+            Profile p;
+            p.provider=line.substr(1,pos-1);
+            p.alias=line.substr(pos+1,second-pos-1);
+            p.reference=line.substr(second+1);
+            if (p.reference.find(L'|')==Str::npos) profiles.push_back(std::move(p));
+            continue;
+        }
         Profile p{line.substr(0,pos),line.substr(pos+1)};
         auto option=p.exe.find(L'|');
         if (option!=Str::npos) {
@@ -83,7 +99,12 @@ inline std::vector<Profile> loadProfiles() {
 inline bool saveProfiles(const std::vector<Profile>& profiles) {
     Str data;
     for (auto& p:profiles) {
-        if (p.viewer()) continue;
+        if (p.viewer() || p.imported) continue;
+        if (p.extra()) {
+            data+=L"@"+p.provider+L"|"+p.alias+L"|"+p.reference;
+            data.push_back(0);
+            continue;
+        }
         data+=p.home+L"|"+p.exe;
         if (p.google() && p.source!=Source::Auto) data+=p.source==Source::Cli?L"|cli":L"|statusLine";
         data.push_back(0);

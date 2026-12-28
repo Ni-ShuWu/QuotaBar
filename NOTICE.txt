@@ -1,4 +1,4 @@
-Provider icons (assets/codex.svg and assets/antigravity.svg)
+Provider icons in assets/ (adapted from CodexBar, normalized for Direct2D)
 https://github.com/steipete/CodexBar/tree/main/Sources/CodexBar/Resources
 
 MIT License

@@ -173,7 +173,17 @@ struct Switcher : View {
     }
 };
 
-// The two single-path SVGs are embedded, with their license in NOTICE.txt.
+inline int logoId(Str id) {
+    if (id==L"zhipu") id=L"zai";
+    if (id.starts_with(L"moonshot")) id=L"kimi";
+    if (id==L"codex") return 0;
+    if (id==L"antigravity") return 1;
+    constexpr const wchar_t* names[]={L"claude",L"copilot",L"kimi",L"zai",L"minimax",L"deepseek",L"openrouter",L"siliconflow",L"clinepass",L"opencodego",L"gemini",L"cursor"};
+    for (int i=0;i<int(std::size(names));++i)
+        if (id==names[i] || id.starts_with(Str(names[i])+L"-")) return 4+i;
+    return 3;
+}
+// SVGs are embedded, with their license in NOTICE.txt.
 struct ServiceIcon {
     int service;
     ComPtr<ID2D1SvgDocument> doc;
@@ -192,19 +202,23 @@ struct ServiceIcon {
         ComPtr<ID2D1SvgElement> root,path;
         doc->GetRoot(&root);
         if (!root) return false;
-        root->GetFirstChild(&path);
+        if (service<2) root->GetFirstChild(&path);
+        else path=root;
         auto white=Rgb(0xffffff);
         if (!path || FAILED(doc->CreatePaint(D2D1_SVG_PAINT_TYPE_COLOR,&white,nullptr,&ink))) return false;
+        if (service==10) path->SetAttributeValue(L"stroke",ink.Get());
         return SUCCEEDED(path->SetAttributeValue(L"fill",ink.Get()));
     }
     void draw(const Painter& p,float x,float y,float size,D2D1_COLOR_F fg) {
-        if (service<2 && load(p)) {
+        if (service!=2 && service!=3 && load(p)) {
             ink->SetColor(&fg);
             auto transform=p.Save();
             p.rt->SetTransform(D2D1::Matrix3x2F::Scale(size/100,size/100)*
                                D2D1::Matrix3x2F::Translation(x-size/2,y-size/2)*transform);
             device->DrawSvgDocument(doc.Get());
             p.Restore(transform);
+        } else if (service==3) {
+            for (float dx:{-6.f,0.f,6.f}) p.FillEllipse(x+dx,y,1.9f,1.9f,fg);
         } else if (service<2) {
             aligned(p,service?L"A":L"C",{x-size/2,y-size/2,x+size/2,y+size/2},p.font->bodyStrong,fg,0.5f);
         } else {
@@ -283,17 +297,18 @@ struct OverviewQuota final : Widget {
 
 struct Tile : Button {
     ServiceIcon logo;
+    int slot;
     const Switcher& row;
     double value=-1;
     ComPtr<IDWriteTextFormat> tileFont;
     Tile(const Switcher& owner,int id,Str label,std::function<void()> cb)
-        : Button(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},row(owner) {}
+        : Button(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},slot(id),row(owner) {}
     micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(36)}; }
     void Paint(const Painter& p) override {
         const float x=(rect.left+rect.right)*0.5f,y=rect.top+10;
         float w=std::min(Width(rect)/2,34.f);
         RectF plate{x-w,rect.top,x+w,rect.bottom};
-        float outside=std::clamp((std::abs(row.slot.value-logo.service)-0.2f)*3.2f,0.f,1.f);
+        float outside=std::clamp((std::abs(row.slot.value-slot)-0.2f)*3.2f,0.f,1.f);
         if (hoverT>0) p.FillRound(plate,6,Fade(p.pal->textPrimary,0.09f*hoverT*outside));
         auto fg=Mix(Rgb(0xFFFFFF),secondary(p),outside);
         logo.draw(p,x,y,18,fg);

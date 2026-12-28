@@ -1,0 +1,34 @@
+# 在线查询额度和余额
+
+在「添加账号」中选择服务和地区。Windows 可以直接输入密钥或令牌，由 Windows 凭据管理器保存，也可以选择从环境变量读取。Linux 版使用环境变量。请只填写凭证本身，不带 `Bearer ` 或 `token ` 前缀。环境变量需要在启动 QuotaBar 的会话中设置，修改后请重新启动应用。
+
+每个来源使用一个固定 HTTPS 地址发起 GET 查询。不同地区的地址和默认环境变量分开配置，查询失败不会换到另一个地区尝试。以下地址和字段参考 [CodexBar 的服务实现](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers)。表里的变量名由 QuotaBar 使用。
+
+| 添加账号时选择 | 环境变量 | 显示内容 |
+| --- | --- | --- |
+| [Claude](https://github.com/steipete/CodexBar/blob/main/docs/claude.md) | `CLAUDE_CODE_OAUTH_TOKEN` | 5 小时、每周、分模型每周、Routines、额外用量 |
+| [GitHub Copilot](https://github.com/steipete/CodexBar/blob/main/docs/copilot.md) | `COPILOT_GITHUB_TOKEN` | 高级请求、对话和补全的剩余比例或不限量 |
+| [Kimi Code](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md) | `KIMI_CODE_API_KEY` | `api.kimi.com` 的 5 小时、每周和每月额度 |
+| Kimi Code (.ai) | `KIMI_CODE_INTL_API_KEY` | `api.kimi.ai` 的相同套餐窗口 |
+| [Z.ai](https://github.com/steipete/CodexBar/blob/main/docs/zai.md) | `Z_AI_API_KEY` | 国际个人 Coding Plan 和 MCP |
+| 智谱 BigModel | `BIGMODEL_API_KEY` | 国内个人 Coding Plan 和 MCP |
+| [MiniMax 国际](https://github.com/steipete/CodexBar/blob/main/docs/minimax.md) | `MINIMAX_CODING_API_KEY` | 分模型周期额度、文本每周额度 |
+| MiniMax 国内 | `MINIMAX_CN_CODING_API_KEY` | 国内套餐对应的分模型额度 |
+| [DeepSeek](https://github.com/steipete/CodexBar/blob/main/docs/deepseek.md) | `DEEPSEEK_API_KEY` | 按币种显示总余额 |
+| [OpenRouter 余额](https://github.com/steipete/CodexBar/blob/main/docs/openrouter.md) | `OPENROUTER_API_KEY` | 账户总充值减去总用量，单位 USD |
+| OpenRouter 密钥 | `OPENROUTER_API_KEY` | 当前密钥的剩余预算，有上限时展示百分比，未返回剩余额时展示已用金额 |
+| [Moonshot 国际](https://github.com/steipete/CodexBar/blob/main/docs/moonshot.md) | `MOONSHOT_API_KEY` | 开放平台可用余额，单位 USD |
+| Moonshot 国内 | `MOONSHOT_CN_API_KEY` | 开放平台可用余额，单位 CNY |
+| [SiliconFlow 国际](https://github.com/steipete/CodexBar/blob/main/docs/siliconflow.md) | `SILICONFLOW_API_KEY` | 国际站账户总余额，单位 USD |
+| [Cline Pass](https://github.com/steipete/CodexBar/blob/main/docs/clinepass.md) | `CLINE_API_KEY` | 5 小时、每周和每月额度 |
+| [OpenCode Go](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers/OpenCodeGo) | `OPENCODE_API_KEY` | 滚动 5 小时、每周和每月额度 |
+
+## 凭证和权限
+
+- Claude 也可选择 Claude Code 本机登录。读取 `CLAUDE_CONFIG_DIR` 或默认用户目录 `~/.claude` 下的 `.credentials.json` 中的 `claudeAiOauth.accessToken`，不写回文件。令牌需要 `user:profile` 权限。普通 Anthropic API Key 和仅支持推理的令牌无法查询订阅额度。令牌过期后请在 Claude Code 重新登录。
+- Copilot 需要获准访问 `api.github.com/copilot_internal/user` 的 GitHub OAuth 令牌。该内部接口可能变化，目前仅支持 GitHub 公共站点。
+- MiniMax 需要有查询套餐权限的 Coding Plan 密钥。Kimi Code 套餐和 Moonshot 开放平台余额也分别使用各自平台的密钥。
+- OpenRouter 的余额和密钥查询分别使用 `/api/v1/credits` 和 `/api/v1/key`。部分密钥只能读取本身用量，此时请选择「OpenRouter 密钥」。
+- 仅显示响应中能识别的额度和余额。缺少 5 小时窗口时不补占位行。余额可为负数，按原币种显示。未接入浏览器登录或团队用量的服务可尝试[本地报告](codexbar.md)。
+
+请求地址和解析代码见 [services.h](../src/services.h)。[离线测试](../tests/services.cpp) 使用模拟响应，覆盖两套 Kimi 数据格式、地区选择、余额和空值等情况，无需联网或提供令牌。
