@@ -48,19 +48,24 @@ struct Account {
     qb::Groups groups;
     qb::ServiceData data,pendingData;
     Str apiError,pendingError;
-    Str metricSummary(bool used) const {
+    bool visibleMetric(const qb::Metric& metric,bool hideClaude) const {
+        return !hideClaude || profile.provider!=L"antigravity" ||
+            qb::lower(metric.label).find("claude")==std::string::npos;
+    }
+    Str metricSummary(bool used,bool hideClaude) const {
         if (!apiError.empty() || !data.error.empty()) return L"查询失败";
         Str text;
         for (auto& m:data.metrics) {
+            if (!visibleMetric(m,hideClaude)) continue;
             if (!text.empty()) text+=L"  ";
             text+=wide(m.label)+L" "+(m.remaining>=0?percent(used?100-m.remaining:m.remaining):wide(m.text));
             if (text.size()>32) break;
         }
-        return text;
+        return text.empty() && !data.metrics.empty()?L"Claude 额度已隐藏":text;
     }
-    qb::Usage bars() const {
+    qb::Usage bars(bool hideClaude) const {
         qb::Usage bars;
-        for (auto& m:data.metrics) if (m.remaining>=0 && m.remaining<=100) {
+        for (auto& m:data.metrics) if (visibleMetric(m,hideClaude) && m.remaining>=0 && m.remaining<=100) {
             if (bars.five.remaining<0) bars.five.remaining=m.remaining;
             else { bars.week.remaining=m.remaining; break; }
         }
@@ -152,10 +157,11 @@ struct Account {
             data=std::move(pendingData);
             apiError=std::move(pendingError);
             captured=data.captured;
+        } else {
+            groups=std::move(pending.groups);
+            captured=pending.captured;
+            fallback=pending.fallback;
         }
-        groups=std::move(pending.groups);
-        if (!profile.extra()) captured=pending.captured;
-        fallback=pending.fallback;
         received();
     }
     void received() {
@@ -375,7 +381,7 @@ struct Panel final : Window {
                 if (n>=0) tab->value=used?100-n:n;
             }
             if (i==3 && extra) {
-                auto n=extra->bars().five.remaining;
+                auto n=extra->bars(hideClaude).five.remaining;
                 if (n>=0) tab->value=used?100-n:n;
             }
             tab->Invalidate();
@@ -423,7 +429,10 @@ struct Panel final : Window {
                 else if (!data.error.empty()) line(wide(data.error),TextRole::Caption);
                 else if (data.metrics.empty()) line(account->state,TextRole::Caption);
                 int idx=0;
+                bool any=false;
                 for (const auto& metric:data.metrics) {
+                    if (!account->visibleMetric(metric,hideClaude)) continue;
+                    any=true;
                     auto title=wide(metric.label);
                     if (metric.remaining>=0 && metric.remaining<=100) {
                         if (overview) line(title+L"   ·   "+percent(used?100-metric.remaining:metric.remaining));
@@ -440,6 +449,7 @@ struct Panel final : Window {
                     if (!metric.text.empty()) line((metric.remaining<0?title+L"   ·   ":L"")+wide(metric.text),
                                                     metric.remaining<0?TextRole::Body:TextRole::Caption);
                 }
+                if (!any && !data.metrics.empty()) line(L"Claude 额度已隐藏",TextRole::Caption);
                 continue;
             }
             if (account->profile.viewer() && !overview && account->captured && std::time(nullptr)>account->staleAt)
@@ -645,8 +655,8 @@ struct Panel final : Window {
         qb::Usage activeUsage;
         auto describe=[&](Account* a) {
             if (a && a->profile.extra()) {
-                if (a==active) activeUsage=a->bars();
-                tip+=L"\n"+a->profile.title()+(a->profile.imported?L"  快照 ":L"  ")+a->metricSummary(used);
+                if (a==active) activeUsage=a->bars(hideClaude);
+                tip+=L"\n"+a->profile.title()+(a->profile.imported?L"  快照 ":L"  ")+a->metricSummary(used,hideClaude);
                 return;
             }
             if (!a || !a->usage()) return;
