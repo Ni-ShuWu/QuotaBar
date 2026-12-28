@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(QuotaBar VERSION 0.4.0 LANGUAGES C CXX)
+project(QuotaBar VERSION 0.5.5 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
@@ -42,7 +42,10 @@ if(WIN32)
     gdi32 imm32 ole32 oleaut32 shell32 windowscodecs uuid advapi32)
   if(MSVC)
     target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Gy;/Gw;/GL>")
-    target_link_options(QuotaBar PRIVATE /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO)
+    # Use Windows 10/11's inbox UCRT. Keep the C++ and compiler runtimes
+    # linked into the executable so no Visual C++ redist is needed.
+    target_link_options(QuotaBar PRIVATE /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO
+      "$<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib;/DEFAULTLIB:ucrt.lib>")
   elseif(MINGW)
     target_compile_options(parser PRIVATE -Oz -flto)
     foreach(test quota_tests services_tests codexbar_tests pace_tests subscription_tests cost_tests)
