@@ -1,10 +1,19 @@
 #include "services.h"
+#include "provider_tabs.h"
 #include <cstdio>
 #include <set>
 
 #define CHECK(x) do { if (!(x)) { std::printf("Failed at line %d: %s\n",__LINE__,#x); return 1; } } while(0)
 int main() {
     using namespace qb;
+    ProviderTabs<std::string> pins{{"codex","antigravity",""}};
+    CHECK(pins.destination("kimi")==2);
+    CHECK(pins.assign(2,"kimi") && pins.assign(0,"kimi"));
+    CHECK(pins.find("kimi")==0 && pins.find("codex")==2);
+    CHECK(pins.assign(1,"openkodo") && pins.find("antigravity")==-1);
+    CHECK(!pins.assign(3,"codex") && !pins.assign(-1,"kimi") && !pins.assign(0,""));
+    CHECK(!pins.restore({"codex","kimi","codex"}) && pins.find("openkodo")==1);
+    CHECK(pins.restore({"openkodo","",""}) && pins.destination("codex")==1);
     std::set<std::string_view> ids;
     for (auto& spec:services) {
         CHECK(ids.insert(spec.id).second);
@@ -134,5 +143,27 @@ int main() {
         "weekly":{"used":25,"limit":50},"monthly":{"percentUsed":100}}})");
     CHECK(go.metrics.size()==3 && go.metrics[0].remaining==99.5 && go.metrics[0].reset==go.captured+300);
     CHECK(go.metrics[1].remaining==50 && go.metrics[2].remaining==0);
+    auto ok=decodeService("openkodo",R"({"api_version":1,"plan":"Sample","plan_code":"sample",
+        "window_5h_used_pct":6.25,"window_7d_used_pct":0,"plan_used_pct":100,
+        "resets_5h_at":"2026-01-01T02:00:00+02:00","resets_7d_at":"2026-01-08T00:00:00Z",
+        "period_end":"2026-01-31T00:00:00Z","credits_remaining_micros":42000000,
+        "requests_5h":21,"requests_limit_5h":550,
+        "model_windows":[{"model":"example-a","used":17,"limit":100},{"model":"example-b","used":4,"limit":200}],
+        "model_window":{"model":"example-a","used":17,"limit":100},"extra_field":"future"})");
+    CHECK(ok.error.empty() && ok.plan=="Sample" && ok.metrics.size()==5);
+    CHECK(ok.metrics[0].remaining==93.75 && ok.metrics[0].minutes==300 && ok.metrics[0].reset==1767225600);
+    CHECK(ok.metrics[0].text.find("21 / 550")!=std::string::npos);
+    CHECK(ok.metrics[1].remaining==100 && ok.metrics[1].minutes==10080 && ok.metrics[1].reset==1767830400);
+    CHECK(ok.metrics[2].remaining==0 && ok.metrics[2].minutes==43200 && ok.metrics[2].reset==1769817600);
+    CHECK(ok.metrics[3].label=="example-a" && ok.metrics[3].remaining<0 &&
+          ok.metrics[3].text.find("17 / 100")!=std::string::npos && ok.metrics[4].label=="example-b");
+    auto partial=decodeService("openkodo",R"({"plan_code":"lite","window_5h_used_pct":null,
+        "plan_used_pct":36.5,"requests_5h":0,"requests_limit_5h":0,"model_windows":[],
+        "model_window":{"model":"example","used":3,"limit":50}})");
+    CHECK(partial.plan=="lite" && partial.metrics.size()==2 && partial.metrics[0].remaining==63.5 &&
+          !partial.metrics[0].reset && partial.metrics[0].minutes==43200 && partial.metrics[1].label=="example");
+    CHECK(!decodeService("openkodo",R"({"credits_remaining_micros":500000000,"window_5h_used_pct":-1,
+        "window_7d_used_pct":true,"plan_used_pct":101,"requests_limit_5h":200})").error.empty());
+    CHECK(!decodeService("openkodo",R"({"model_window":{"model":"bad\nname","limit":2,"used":1}})").error.empty());
     return 0;
 }

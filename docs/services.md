@@ -22,6 +22,15 @@
 | [SiliconFlow 国际](https://github.com/steipete/CodexBar/blob/main/docs/siliconflow.md) | `SILICONFLOW_API_KEY` | 国际站账户总余额，单位 USD |
 | [Cline Pass](https://github.com/steipete/CodexBar/blob/main/docs/clinepass.md) | `CLINE_API_KEY` | 5 小时、每周和每月额度 |
 | [OpenCode Go](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers/OpenCodeGo) | `OPENCODE_API_KEY` | 滚动 5 小时、每周和每月额度 |
+| [OpenKodo](https://openkodo.ai/docs/api) | `OPENKODO_API_KEY` | 套餐名称、5 小时、每周和月度额度、重置时间与分模型请求数估算 |
+
+## OpenKodo
+
+在「更多平台 → OpenKodo」填写账号名，选择「密钥」或「环境变量」。使用环境变量时，在启动 QuotaBar 前设置 `OPENKODO_API_KEY`。也可以右键点击任意供应商标签，在「添加平台…」中选择 OpenKodo。
+
+QuotaBar 只调用 [OpenKodo 的订阅用量接口](https://openkodo.ai/docs/api) `GET https://api.openkodo.ai/api/plugin/usage`，不调用模型。5 小时和每周额度按固定周期重置，月度额度在 `period_end` 重置。面板使用官方的已用百分比计算剩余额度，旧版积分字段不折算为美元。
+
+模型行显示当前 5 小时内的请求数和预估上限。不同模型的计费权重可能不同，请求次数占比与套餐已用百分比可能有差异。服务未返回的窗口会自动隐藏。
 
 ## 凭证和权限
 

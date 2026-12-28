@@ -39,7 +39,9 @@
 
 **想先看看界面？** 启动时加上 `--demo` 即可离线预览。演示使用模拟数据，不读取登录文件，也不联网。详见 [Windows 示例](docs/windows.md#启动与托盘)和 [Linux 示例](docs/linux.md#先试效果)。
 
-正常启动后，左键点击托盘图标展开面板，右键打开快捷菜单。点击账号名切换账号，打开「总览」比较不同账号的额度。在线账号默认每 5 分钟刷新一次，也可以按 <kbd>F5</kbd> 手动刷新。Linux 桌面没有系统托盘时会显示独立窗口。
+正常启动后，左键点击托盘图标展开面板，右键打开快捷菜单。顶部前三个标签左键查看额度，右键更换该位置的供应商，排列会自动保存。第四个标签固定为「总览」，可以比较全部账号的额度。
+
+点击账号名可以切换或移除当前账号。在「设置 → 外观」中可以跟随系统深浅色，也可以固定为浅色或深色。在线账号默认每 5 分钟刷新一次，也可以按 <kbd>F5</kbd> 手动刷新。Linux 桌面没有系统托盘时会显示独立窗口。
 
 ### 开发版下载
 
@@ -54,7 +56,8 @@
 | **Codex** | 首次启动自动查找 `CODEX_HOME`，未设置时使用 `~/.codex`。多个账号可分别添加含 `auth.json` 的登录目录。 |
 | **Google Antigravity** | 两端都能读取当前 `agy` 登录。Windows 还支持[独立账号、statusLine 快照和 Context Viewer 账号池](docs/windows.md#google-antigravity)。 |
 | **Kimi Code Desktop** | Windows 上选择「更多平台 → Kimi Code → [桌面登录](docs/windows.md#kimi-code-desktop)」，无需安装 CLI。 |
-| **Claude、GitHub Copilot、DeepSeek 等** | 在「更多平台」选择服务和地区。[16 个查询入口](docs/services.md)涵盖不同地区和计费方式。 |
+| **OpenKodo** | 在「更多平台」选择 OpenKodo，可查看 5 小时、每周和月度套餐额度，以及分模型请求数。 |
+| **Claude、GitHub Copilot、DeepSeek 等** | 在「更多平台」选择服务和地区。[17 个查询入口](docs/services.md)涵盖不同地区和计费方式。 |
 | **CodexBar** | [导入本地 JSON 报告](docs/codexbar.md)，在源文件更新后刷新即可查看新快照。 |
 
 ## 读懂额度面板

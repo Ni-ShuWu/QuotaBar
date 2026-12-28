@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(QuotaBar VERSION 0.5.9 LANGUAGES C CXX)
+project(QuotaBar VERSION 0.5.12 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)

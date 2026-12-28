@@ -1,6 +1,8 @@
 Quota card, local usage pricing and pace projections adapted from CodexBar
 https://github.com/steipete/CodexBar
-Provider icons in assets/ (adapted from CodexBar, normalized for Direct2D)
+OpenKodo mark in assets/openkodo.svg redrawn for monochrome display
+https://openkodo.ai
+Other provider icons in assets/ (adapted from CodexBar, normalized for Direct2D)
 https://github.com/steipete/CodexBar/tree/main/Sources/CodexBar/Resources
 
 MIT License

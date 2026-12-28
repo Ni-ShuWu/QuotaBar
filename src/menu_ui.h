@@ -160,6 +160,7 @@ struct Item : Button {
 struct MenuSource {
     Widget* widget;
     bool pointer;
+    bool context=false;
 };
 template<class Base>
 struct MenuTrigger : Base {
@@ -200,7 +201,7 @@ inline int logoId(Str id) {
     if (id.starts_with(L"moonshot")) id=L"kimi";
     if (id==L"codex") return 0;
     if (id==L"antigravity") return 1;
-    constexpr const wchar_t* names[]={L"claude",L"copilot",L"kimi",L"zai",L"minimax",L"deepseek",L"openrouter",L"siliconflow",L"clinepass",L"opencodego",L"gemini",L"cursor"};
+    constexpr const wchar_t* names[]={L"claude",L"copilot",L"kimi",L"zai",L"minimax",L"deepseek",L"openrouter",L"siliconflow",L"clinepass",L"opencodego",L"gemini",L"cursor",L"openkodo"};
     for (int i=0;i<int(std::size(names));++i)
         if (id==names[i] || id.starts_with(Str(names[i])+L"-")) return 4+i;
     return 3;
@@ -325,6 +326,13 @@ struct Tile : MenuTrigger<Button> {
     ComPtr<IDWriteTextFormat> tileFont;
     Tile(const Switcher& owner,int id,Str label,Action cb)
         : MenuTrigger(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},slot(id),row(owner) {}
+    bool AcceptsMouseButton(MouseButton b) const override {
+        return b==MouseButton::Left || (slot!=3 && b==MouseButton::Right);
+    }
+    using MenuTrigger<Button>::OnClick;
+    void OnClick(MouseButton b) override {
+        if (enabled) open({this,true,b==MouseButton::Right});
+    }
     micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(36)}; }
     void Paint(const Painter& p) override {
         const float x=(rect.left+rect.right)*0.5f,y=rect.top+10;

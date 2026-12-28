@@ -1,4 +1,5 @@
 #include "data.h"
+#include "provider_tabs.h"
 #include "usage_ui.h"
 #include "account_form.h"
 #include <QtGui/QDesktopServices>
@@ -7,6 +8,7 @@
 #include <QtCore/QSettings>
 #include <QtCore/QThreadPool>
 #include <QtGui/QActionGroup>
+#include <QtGui/QContextMenuEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QScreen>
 #include <QtGui/QShortcut>
@@ -61,12 +63,13 @@ class Panel final:public QWidget {
     QNetworkAccessManager api;
     QSettings settings;
     QSystemTrayIcon tray;
-    FlyMenu context,options{this},providers{this},switcher{this},catalog{this};
+    FlyMenu context,options{this},providers{this},switcher{this};
     QWidget homePage;
     MenuButton picker,addButton{"添加账号"},settingsButton{"设置"};
-    int selected=-1,tab=3;
+    int selected=-1,tab=3,activeSlot=3,editSlot=-1;
+    qb::ProviderTabs<QString> pins{{"codex","antigravity",QString{}}};
     ProviderTab tabs[4];
-    std::weak_ptr<Account> lastPicked[3];
+    QHash<QString,std::weak_ptr<Account>> lastPicked;
     QScrollArea formPage;
     AccountForm editor;
     bool editing=false;
@@ -112,12 +115,12 @@ class Panel final:public QWidget {
         account->source=src;
         accounts.push_back(account);
     }
-    void add(Source src,QByteArray key={}) {
+    void add(Source src,QByteArray key={},int slot=-1) {
         append(src);
         for (int i=0;i<int(accounts.size());++i)
             if (accounts[i]->source==src) {
                 accounts[i]->sessionKey=std::move(key);
-                selectAccount(i);
+                selectAccount(i,slot<0?pins.destination(src.key,-1):slot);
                 query(accounts[i]);
                 break;
             }
@@ -127,11 +130,11 @@ class Panel final:public QWidget {
         if (demo) {
             append({"codex",{}});
             append({"antigravity",{}});
-            selected=tab=0;
+            selected=tab=activeSlot=0;
             dark=true;
             return;
         }
-        systemTheme=settings.value("systemTheme",!settings.contains("dark")).toBool();
+        systemTheme=settings.value("systemTheme",true).toBool();
         dark=systemTheme?systemDark():settings.value("dark").toBool();
         clockTime=settings.value("clockTime",false).toBool();
         used=settings.value("used",false).toBool();
@@ -154,22 +157,45 @@ class Panel final:public QWidget {
         }
         settings.endArray();
         if (first) append({"codex",{}});
-        if (!accounts.empty()) {
-            selected=0;
-            tab=group(accounts.front()->source);
+        auto saved=settings.value("providerTabs").toStringList();
+        if (saved.size()==3 && pins.restore({saved[0],saved[1],saved[2]})) {
+            for (int i=0;i<3;++i) {
+                auto& key=pins.keys[i];
+                if (key!="codex" && key!="antigravity" && preferred(i)<0) key.clear();
+            }
+        }
+        fillVacancies();
+        for (int i=0;i<3;++i) if (preferred(i)>=0) {
+            activeSlot=i;
+            selected=preferred(i);
+            tab=group(accounts[selected]->source);
+            break;
+        }
+    }
+    void savePins() {
+        if (demo) return;
+        settings.setValue("providerTabs",QStringList{pins.keys[0],pins.keys[1],pins.keys[2]});
+        settings.sync();
+    }
+    void fillVacancies() {
+        for (auto& a:accounts) {
+            int empty=pins.find({});
+            if (empty<0) break;
+            if (pins.find(a->source.key)<0) pins.assign(empty,a->source.key);
         }
     }
     int group(const Source& src) const {
         return src.key=="codex"?0:src.key=="antigravity"?1:2;
     }
-    int preferred(int slot) const {
+    int preferred(const QString& key) const {
         int first=-1;
-        for (int i=0;i<int(accounts.size());++i) if (group(accounts[i]->source)==slot) {
-            if (accounts[i]==lastPicked[slot].lock()) return i;
+        for (int i=0;i<int(accounts.size());++i) if (accounts[i]->source.key==key) {
+            if (accounts[i]==lastPicked.value(key).lock()) return i;
             if (first<0) first=i;
         }
         return first;
     }
+    int preferred(int slot) const { return preferred(pins.keys[slot]); }
     static bool systemDark() {
         return qApp->palette().window().color().lightness()<128;
     }
@@ -189,27 +215,35 @@ class Panel final:public QWidget {
         QPainter p(this);
         paintGlass(p,rect(),dark);
     }
-    void selectAccount(int index) {
+    void selectAccount(int index,int slot=-1) {
+        if (index>=int(accounts.size())) return;
         selected=index;
         tab=index<0?3:group(accounts[index]->source);
-        if (index>=0) lastPicked[tab]=accounts[index];
+        if (index<0) activeSlot=3;
+        else {
+            const auto& key=accounts[index]->source.key;
+            if (slot<0) slot=pins.find(key);
+            if (pins.assign(slot,key)) savePins();
+            activeSlot=slot<0?3:slot;
+            lastPicked[key]=accounts[index];
+        }
         render();
         scroll.verticalScrollBar()->setValue(0);
     }
     void selectTab(int slot) {
         if (slot==3) return selectAccount(-1);
+        if (slot==activeSlot) return;
+        if (pins.keys[slot].isEmpty()) return switchProvider(slot);
         int index=preferred(slot);
-        if (slot==2 && (index<0 || tab==2)) {
-            catalog.rebuild();
-            fillCatalog(catalog);
-            tabs[2].openMenu(catalog);
-        } else if (index<0) {
+        if (index<0) {
+            activeSlot=slot;
             selected=-1;
-            tab=slot;
+            tab=pins.keys[slot]=="codex"?0:1;
             render();
-        } else selectAccount(index);
+        } else selectAccount(index,slot);
     }
-    void editService(const qb::ServiceSpec& spec) {
+    void editService(const qb::ServiceSpec& spec,int slot=-1) {
+        editSlot=slot;
         if (!isVisible()) open();
         int n=0;
         for (auto& a:accounts) if (a->source.key==spec.id) ++n;
@@ -228,51 +262,97 @@ class Panel final:public QWidget {
         render();
         fit();
     }
-    void switchAccount() {
-        switcher.clear();
+    void eraseAccount(std::shared_ptr<Account> account) {
+        auto it=std::find(accounts.begin(),accounts.end(),account);
+        if (it==accounts.end()) return;
+        const auto& key=account->source.key;
+        int slot=pins.find(key);
+        int index=int(it-accounts.begin());
+        accounts.erase(it);
+        account->sessionKey.clear();
+        if (index<selected) --selected;
+        else if (index==selected) selected=-1;
+        if (slot>=0 && preferred(slot)<0) {
+            lastPicked.remove(key);
+            pins.keys[slot].clear();
+            fillVacancies();
+            savePins();
+        }
+        save();
+        if (activeSlot==3 && selected<0 && tab!=3) return selectAccount(-1);
+        if (activeSlot!=3 && selected<0 && activeSlot==slot) {
+            if (preferred(slot)>=0) return selectAccount(preferred(slot),slot);
+            for (int i=0;i<3;++i) if (preferred(i)>=0) return selectAccount(preferred(i),i);
+            return selectAccount(-1);
+        }
+        render();
+    }
+    void confirmRemoval(const std::shared_ptr<Account>& account) {
+        if (demo) return;
+        if (QMessageBox::question(this,"移除账号","从 QuotaBar 移除 "+account->source.title()+"？",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes)
+            eraseAccount(account);
+    }
+    void switchProvider(int slot) {
+        switcher.rebuild();
         QAction* current=nullptr;
-        for (int i=-1;i<int(accounts.size());++i) {
+        for (int i=0;i<int(accounts.size());++i) {
+            const auto& src=accounts[i]->source;
+            if (preferred(src.key)!=i) continue;
+            auto label=src.title().section(" · ",0,0).replace("&","&&");
+            int other=pins.find(src.key);
+            if (other>=0 && other!=slot) label+=QString("\t与标签 %1 交换").arg(other+1);
+            auto action=switcher.addAction(label,this,[this,i,slot]{selectAccount(i,slot);});
+            action->setCheckable(true);
+            action->setChecked(other==slot);
+            if (action->isChecked()) current=action;
+        }
+        if (!accounts.empty()) switcher.addSeparator();
+        fillAdd(*switcher.branch("添加平台…"),true,slot);
+        tabs[slot].openMenu(switcher,current);
+    }
+    void switchAccount() {
+        switcher.rebuild();
+        QAction* current=nullptr;
+        for (int i=tab==3?-1:0;i<int(accounts.size());++i) {
+            if (tab!=3 && (selected<0 || accounts[i]->source.key!=accounts[selected]->source.key)) continue;
             QString name=i<0?QString("账号总览"):accounts[i]->source.title();
             auto label=picker.fontMetrics().elidedText(name,Qt::ElideMiddle,280);
             auto action=switcher.addAction(label.replace("&","&&"),this,[this,i]{selectAccount(i);});
             action->setCheckable(true);
             action->setChecked(i==selected);
-            if (i==selected) current=action;
+            if (action->isChecked()) current=action;
+        }
+        if (!demo && selected>=0) {
+            switcher.addSeparator();
+            switcher.addAction("移除当前账号…",this,[this,a=accounts[selected]]{confirmRemoval(a);});
         }
         picker.openMenu(switcher,current);
     }
-    void fillCatalog(FlyMenu& menu) {
-        if (&menu==&catalog && preferred(2)>=0) {
-            for (int i=0;i<int(accounts.size());++i) if (group(accounts[i]->source)==2) {
-                auto a=menu.addAction(accounts[i]->source.title().replace("&","&&"),this,[this,i]{selectAccount(i);});
-                a->setCheckable(true);
-                a->setChecked(i==selected);
-            }
-            menu.addSeparator();
-        }
-        menu.addAction("连接 CodexBar 报告…\tJSON",this,[this]{
+    void fillCatalog(FlyMenu& menu,int slot=-1) {
+        menu.addAction("连接 CodexBar 报告…\tJSON",this,[this,slot]{
             auto path=QFileDialog::getOpenFileName(this,"选择 CodexBar JSON 报告",{},"JSON (*.json)");
-            if (!path.isEmpty()) add({"report",path});
+            if (!path.isEmpty()) add({"report",path},{},slot);
         })->setEnabled(!demo);
         menu.addSeparator();
         for (const auto& service:qb::services) {
             auto name=QString::fromUtf8(service.name)+(QString::fromUtf8(service.id)=="claude"?"\t本机 / API":"\tAPI");
-            menu.addAction(name,this,[this,spec=&service]{editService(*spec);});
+            menu.addAction(name,this,[this,spec=&service,slot]{editService(*spec,slot);});
         }
     }
-    void fillAdd(FlyMenu& menu,bool all=false) {
+    void fillAdd(FlyMenu& menu,bool all=false,int slot=-1) {
         if (all || tab==3 || tab==0) {
-            menu.addAction("Codex · 默认登录",this,[this]{add({"codex",{}});})->setEnabled(!demo);
-            menu.addAction("Codex · 登录目录…",this,[this]{
+            menu.addAction("Codex · 默认登录",this,[this,slot]{add({"codex",{}},{},slot);})->setEnabled(!demo);
+            menu.addAction("Codex · 登录目录…",this,[this,slot]{
                 auto path=QFileDialog::getExistingDirectory(this,"选择包含 auth.json 的 Codex 目录");
-                if (!path.isEmpty()) add({"codex",path});
+                if (!path.isEmpty()) add({"codex",path},{},slot);
             })->setEnabled(!demo);
         }
         if (all || tab==3 || tab==1)
-            menu.addAction("Antigravity · 当前 agy 登录",this,[this]{add({"antigravity",{}});})->setEnabled(!demo);
+            menu.addAction("Antigravity · 当前 agy 登录",this,[this,slot]{add({"antigravity",{}},{},slot);})->setEnabled(!demo);
         if (all || tab==3) {
             menu.addSeparator();
-            fillCatalog(*menu.branch("更多平台"));
+            fillCatalog(*menu.branch("更多平台"),slot);
         } else if (tab==2) fillCatalog(menu);
     }
     void fillMenu(FlyMenu& menu,bool fromTray) {
@@ -294,8 +374,19 @@ class Panel final:public QWidget {
         };
         check("显示已用额度",used,[this]{render();});
         check("显示具体重置时间",clockTime,[this]{render();});
-        check("跟随系统深浅色",systemTheme,[this]{theme();render();});
-        if (!systemTheme) check("深色外观",dark,[this]{theme();render();});
+        auto appearance=menu.branch("外观");
+        const char* modes[]={"跟随系统","浅色","深色"};
+        for (int i=0;i<3;++i) {
+            auto mode=appearance->addAction(modes[i],this,[this,i]{
+                systemTheme=i==0;
+                dark=i==2;
+                theme();
+                save();
+                render();
+            });
+            mode->setCheckable(true);
+            mode->setChecked(i==(systemTheme?0:dark?2:1));
+        }
         menu.addSeparator();
         check("悬停时高亮额度卡片",hover,[this]{render();});
         check("统计本地费用和 Token\tCodex",localCosts,[this]{
@@ -337,15 +428,7 @@ class Panel final:public QWidget {
             remove->setEnabled(!accounts.empty());
             for (int i=0;i<int(accounts.size());++i) {
                 auto label=accounts[i]->source.title().replace("&","&&");
-                remove->addAction(label,this,[this,a=accounts[i]]{
-                    auto it=std::find(accounts.begin(),accounts.end(),a);
-                    if (it==accounts.end()) return;
-                    selected=-1;
-                    tab=3;
-                    accounts.erase(it);
-                    save();
-                    render();
-                });
+                remove->addAction(label,this,[this,a=accounts[i]]{confirmRemoval(a);});
             }
         }
         if (fromTray) {
@@ -384,6 +467,7 @@ class Panel final:public QWidget {
         if (a->busy) return;
         a->busy=true;
         auto complete=[this,a](Rows rows) {
+            if (std::find(accounts.begin(),accounts.end(),a)==accounts.end()) return;
             a->rows=std::move(rows);
             a->busy=false;
             a->last=QTime::currentTime();
@@ -446,6 +530,7 @@ class Panel final:public QWidget {
             if (name.isEmpty()) name=src.key=="antigravity"?"当前登录":"默认";
         } else if (tab==3) name=QString("%1 个账号").arg(accounts.size());
         heading.setText(heading.fontMetrics().elidedText(caption,Qt::ElideRight,153));
+        picker.setVisible(selected>=0 || tab==3);
         picker.setText(picker.fontMetrics().elidedText(name,Qt::ElideMiddle,106).replace("&","&&")+"  ▾");
         picker.setToolTip(name);
         plan.setText(tab==3?(used?"已用额度":"剩余额度"):"");
@@ -454,22 +539,20 @@ class Panel final:public QWidget {
         statusPage.setVisible(tab<2);
         for (int i=0;i<4;++i) {
             int index=i==3?-1:preferred(i);
-            QString key=i==0?"codex":i==1?"antigravity":i==2?"more":"overview";
-            QString text=i==0?"Codex":i==1?"Antigravity":i==2?"更多平台":"总览";
+            QString key=i==3?"overview":pins.keys[i];
+            if (key.isEmpty()) key="more";
+            QString text=key=="codex"?"Codex":key=="antigravity"?"Antigravity":i==3?"总览":"更多平台";
             double value=-1;
             if (index>=0) {
                 const auto& a=*accounts[index];
-                if (i==2) {
-                    key=a.source.key;
-                    text=a.source.title().section(" · ",0,0);
-                }
+                text=a.source.title().section(" · ",0,0);
                 if (!a.rows.empty()) for (const auto& m:a.rows.front().data.metrics)
                     if (m.remaining>=0) {
                         value=m.blocked?0:m.remaining;
                         break;
                     }
             }
-            tabs[i].display(key,text,i==tab,dark,used && value>=0?100-value:value);
+            tabs[i].display(key,text,i==activeSlot,dark,used && value>=0?100-value:value);
         }
         auto now=QDateTime::currentSecsSinceEpoch();
         if (accounts.empty() || (selected<0 && tab!=3)) label("请点击下方「添加账号」开始监控。");
@@ -570,6 +653,7 @@ class Panel final:public QWidget {
         }
     }
     void open() {
+        if (systemTheme && dark!=systemDark()) theme();
         auto icon=tray.geometry();
         anchor=icon.isValid()?icon.center():QCursor::pos();
         render();
@@ -603,14 +687,14 @@ public:
             for (auto& a:accounts) if (a->source.key==src.key) {
                 if (a->source==src && src.path!="session") {
                     finishEditor();
-                    add(a->source);
+                    add(a->source,{},editSlot);
                     return;
                 }
                 if (a->source.alias.compare(src.alias,Qt::CaseInsensitive)==0)
                     return editor.warn("此平台已有同名账号，请更换名称");
             }
             finishEditor();
-            add(src,std::move(key));
+            add(src,std::move(key),editSlot);
         };
         auto layout=new QVBoxLayout(&homePage);
         layout->setContentsMargins(6,4,6,5);
@@ -629,6 +713,10 @@ public:
         for (int i=0;i<4;++i) {
             tiles->addWidget(&tabs[i],1);
             connect(&tabs[i],&QPushButton::clicked,this,[this,i]{selectTab(i);});
+            if (i<3) {
+                tabs[i].setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(&tabs[i],&QWidget::customContextMenuRequested,this,[this,i]{switchProvider(i);});
+            }
         }
         layout->addLayout(tiles);
         rule();
@@ -676,7 +764,7 @@ public:
         action(quit);
         connect(quit,&QPushButton::clicked,qApp,&QCoreApplication::quit);
         connect(about,&QPushButton::clicked,this,[this]{
-            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.9  ·  Linux\n\n每 5 分钟刷新额度。\n服务图标来自 CodexBar。");
+            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.12  ·  Linux\n\n每 5 分钟刷新额度。\n部分服务图标来自 CodexBar。");
         });
         connect(&heading,&QPushButton::clicked,this,[this]{refresh();});
         connect(&dashboard,&QPushButton::clicked,this,[this]{
@@ -719,7 +807,7 @@ public:
         if (!docked || demo) open();
     }
     bool event(QEvent* e) override {
-        if (e->type()==QEvent::ApplicationPaletteChange && systemTheme && dark!=systemDark()) {
+        if ((e->type()==QEvent::ApplicationPaletteChange || e->type()==QEvent::ThemeChange) && systemTheme && dark!=systemDark()) {
             theme();
             render();
         }
@@ -823,6 +911,11 @@ public:
             claudeCodeToken(home.path())!="demo") return false;
         if (accounts.size()!=2 || selected!=0 || !isVisible() || !scroll.widget() || tray.icon().isNull() || grab().isNull()) return false;
         if (!testMenus() || !testCascade()) return false;
+        auto openKodo=Source{"openkodo",{}}.spec();
+        if (!openKodo || !QFile::exists(":/icons/openkodo.svg")) return false;
+        editService(*openKodo);
+        if (!editing || !formPage.isVisible()) return false;
+        finishEditor();
         for (auto action:options.actions()) if (action->text()=="显示具体重置时间") {
             action->trigger();
             bool found=false;
@@ -862,7 +955,13 @@ public:
         QApplication::sendEvent(&optIn,&leave);
         if (optIn.property("highlighted").toBool()) return false;
         picker.click();
-        switcher.setActiveAction(switcher.actions().last());
+        if (switcher.actions().size()!=1 || !switcher.actions().first()->isChecked()) return false;
+        switcher.hide();
+        tabs[0].click();
+        if (switcher.isVisible() || selected!=0) return false;
+        tabs[1].click();
+        if (switcher.isVisible() || selected!=1) return false;
+        picker.click();
         QKeyEvent confirm(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
         QApplication::sendEvent(&switcher,&confirm);
         if (selected!=1 || switcher.isVisible() || scroll.widget()->findChildren<QProgressBar*>().size()!=4) return false;
@@ -882,7 +981,45 @@ public:
         }
         links.first()->click();
         qApp->processEvents();
-        return weekly && combined && selected==0 && scroll.widget()->findChild<QWidget*>("dailyCost");
+        if (!weekly || !combined || selected!=0 || !scroll.widget()->findChild<QWidget*>("dailyCost")) return false;
+        append({"openkodo","session","test"});
+        append({"kimi","session","test"});
+        selectAccount(2,0);
+        selectAccount(3,1);
+        selectAccount(0,2);
+        if (preferred(0)!=2 || preferred(1)!=3 || preferred(2)!=0) return false;
+        tabs[2].click();
+        if (switcher.isVisible() || selected!=0) return false;
+        auto pos=tabs[2].rect().center();
+        QContextMenuEvent contextClick(QContextMenuEvent::Mouse,pos,tabs[2].mapToGlobal(pos));
+        QApplication::sendEvent(&tabs[2],&contextClick);
+        if (!switcher.isVisible() || switcher.actions().size()<3) return false;
+        switcher.setActiveAction(switcher.actions().at(2));
+        QKeyEvent swap(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        QApplication::sendEvent(&switcher,&swap);
+        if (activeSlot!=2 || selected!=2 || preferred(0)!=0) return false;
+        eraseAccount(accounts[2]);
+        if (selected!=1 || preferred(2)!=1 || preferred(1)!=2) return false;
+        auto original=qApp->palette();
+        fillMenu(options,false);
+        QMenu* appearance=nullptr;
+        for (auto action:options.actions()) if (action->text()=="外观") appearance=action->menu();
+        if (!appearance || appearance->actions().size()!=3) return false;
+        appearance->actions()[2]->trigger();
+        if (!dark || systemTheme) return false;
+        appearance->actions()[1]->trigger();
+        if (dark || systemTheme) return false;
+        appearance->actions()[0]->trigger();
+        if (!systemTheme) return false;
+        for (bool night:{true,false}) {
+            auto palette=original;
+            palette.setColor(QPalette::Window,night?Qt::black:Qt::white);
+            qApp->setPalette(palette);
+            qApp->processEvents();
+            if (dark!=night) return false;
+        }
+        qApp->setPalette(original);
+        return true;
     }
 };
 }

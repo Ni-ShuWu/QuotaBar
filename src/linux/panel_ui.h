@@ -81,7 +81,7 @@ public:
         percent=value;
         setText(label);
         setAccessibleName(label);
-        setToolTip(label);
+        setToolTip(id=="overview"?label:label+" · 左键查看额度，右键更换供应商");
         mark=symbol(id,QColor(selected?"#ffffff":dark?"#b7b6c6":"#4d5168"),16);
         update();
     }

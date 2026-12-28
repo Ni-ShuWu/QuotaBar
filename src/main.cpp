@@ -7,6 +7,7 @@
 #include "tray_position.h"
 #include "dashboard.h"
 #include "demo_cost.h"
+#include "provider_tabs.h"
 #include <commctrl.h>
 #include <map>
 #include <thread>
@@ -247,6 +248,9 @@ struct Panel final : Window {
     int service=0; // 0 Codex, 1 Antigravity, 2 overview, 3 other providers
     static constexpr int order[]={0,1,3,2};
     Account* selected[4]{};
+    qb::ProviderTabs<Str> pins{{L"codex",L"antigravity",L""}};
+    int activeSlot=0,editSlot=-1;
+    std::map<Str,Str> preferredAlias;
     qb::ImportReader imports;
     Str reportError;
     std::map<int,ServiceIcon> providerIcons;
@@ -260,7 +264,7 @@ struct Panel final : Window {
     Button* dashboard=nullptr;
     Button* statusPage=nullptr;
     std::vector<menu_ui::Meter*> meters;
-    bool used=false,clockTime=false,systemTheme=false;
+    bool used=false,clockTime=false,systemTheme=true,manualDark=false;
     HICON original=nullptr,dynamicIcon=nullptr;
     bool demo=false, quitting=false, tray=false, menuOpen=false;
     ULONGLONG ignoreClickUntil=0;
@@ -279,6 +283,7 @@ struct Panel final : Window {
     int workdays=0;
     AccountColumn* column=nullptr;
     std::vector<std::unique_ptr<Account>> accounts;
+    std::vector<std::unique_ptr<Account>> retiring;
     qb::ViewerReader viewer;
     bool viewerEnabled=true,hideClaude=false;
     Str viewerMessage;
@@ -299,6 +304,79 @@ struct Panel final : Window {
         if (service!=2) return selected[service];
         return selected[0]?selected[0]:selected[1]?selected[1]:selected[3];
     }
+    static Str providerKey(const qb::Profile& p) {
+        if (p.imported) return L"report:"+p.provider;
+        if (p.extra()) return p.provider;
+        return p.google()?L"antigravity":L"codex";
+    }
+    Account* preferredAccount(const Str& key) const {
+        if (key==L"codex") return selected[0];
+        if (key==L"antigravity") return selected[1];
+        if (key.empty()) return nullptr;
+        auto preferred=preferredAlias.find(key);
+        Account* first=nullptr;
+        for (auto& a:accounts) if (a->profile.extra() && providerKey(a->profile)==key) {
+            if (preferred!=preferredAlias.end() && a->profile.name()==preferred->second) return a.get();
+            if (!first) first=a.get();
+        }
+        return first;
+    }
+    Account* pinned(int slot) const {
+        return slot<0 || slot>=3?nullptr:preferredAccount(pins.keys[slot]);
+    }
+    void savePins() {
+        if (demo) return;
+        Str value=pins.keys[0]+L"|"+pins.keys[1]+L"|"+pins.keys[2];
+        if (RegSetKeyValueW(HKEY_CURRENT_USER,qb::reg,L"ProviderTabs",REG_SZ,value.c_str(),DWORD((value.size()+1)*2)))
+            warn(L"未能保存标签排列。");
+    }
+    void restorePins() {
+        wchar_t buf[1024]{};
+        DWORD bytes=sizeof buf;
+        if (!demo && !RegGetValueW(HKEY_CURRENT_USER,qb::reg,L"ProviderTabs",RRF_RT_REG_SZ,nullptr,buf,&bytes)) {
+            Str s=buf;
+            auto a=s.find(L'|'),b=s.rfind(L'|');
+            if (a!=b && pins.restore({s.substr(0,a),s.substr(a+1,b-a-1),s.substr(b+1)})) {
+                for (int i=0;i<3;++i) {
+                    auto& key=pins.keys[i];
+                    if (key!=L"codex" && key!=L"antigravity" && !pinned(i) &&
+                        !(key.starts_with(L"report:") && !imports.path.empty())) key.clear();
+                }
+            }
+        }
+        fillVacancies();
+        for (int i=0;i<3;++i) if (auto a=pinned(i)) {
+            activeSlot=i;
+            service=a->profile.tab();
+            selected[service]=a;
+            return;
+        }
+        service=2;
+        activeSlot=3;
+    }
+    void fillVacancies() {
+        for (auto& item:accounts) {
+            int free=pins.find({});
+            if (free<0) break;
+            auto key=providerKey(item->profile);
+            if (pins.find(key)<0) pins.assign(free,key);
+        }
+    }
+    void showAccount(Account* a,int slot) {
+        auto key=providerKey(a->profile);
+        if (slot<0) return select(2);
+        if (pins.assign(slot,key)) savePins();
+        if (a->profile.extra()) preferredAlias[key]=a->profile.name();
+        selected[a->profile.tab()]=a;
+        select(a->profile.tab());
+    }
+    void activateTab(int slot) {
+        if (slot==3) return select(2);
+        if (auto a=pinned(slot)) return showAccount(a,slot);
+        if (pins.keys[slot]==L"codex") select(0);
+        else if (pins.keys[slot]==L"antigravity") select(1);
+        else menu(Mode::Providers,{tabs[order[slot]],false});
+    }
     void append(qb::Profile profile) {
         auto& a=accounts.emplace_back(std::make_unique<Account>());
         a->profile=std::move(profile);
@@ -308,6 +386,13 @@ struct Panel final : Window {
         if (!pick) pick=a.get();
     }
     void select(int index) {
+        if (index==2) activeSlot=3;
+        else {
+            auto a=selected[index];
+            Str key=a?providerKey(a->profile):index==0?L"codex":L"antigravity";
+            activeSlot=pins.destination(key);
+            if (pins.assign(activeSlot,key)) savePins();
+        }
         if (Animations() && IsWindowVisible(hwnd) && (index!=service || current()!=renderedAccount)) {
             page.Set(0.25f);
             page.To(1);
@@ -358,10 +443,13 @@ struct Panel final : Window {
         const wchar_t* names[]={L"Codex",L"Antigravity",L"总览",L"更多平台"};
         for (int i:order) {
             tabs[i]=switcher->Add(new Tile(*switcher,i,names[i],[this,i](MenuSource source){
-                if (i==3 && (!selected[3] || service==3)) menu(selected[3]?Mode::Switch:Mode::Catalog,source);
-                else select(i);
+                int slot=order[i];
+                if (i!=2 && (source.context || pins.keys[slot].empty()))
+                    menu(Mode::Providers,source);
+                else if (slot!=activeSlot) activateTab(slot);
             }));
             tabs[i]->slot=order[i];
+            if (i!=2) tabs[i]->SetTips(L"左键查看额度，右键更换供应商");
         }
         summaryPage->Add(new menu_ui::Divider());
         heading=summaryPage->Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(); }));
@@ -416,7 +504,8 @@ struct Panel final : Window {
                 qb::local(file)) imports.path=file;
             used=flags&1;
             clockTime=flags&2;
-            systemTheme=flags&4;
+            systemTheme=!(flags&2048);
+            manualDark=flags&4096;
             viewerEnabled=!(flags&8);
             hideClaude=flags&16;
             // v0.5.0 stored an opt-out in bit 5. Blue hover is now opt-in.
@@ -431,9 +520,9 @@ struct Panel final : Window {
                 if (found.ready() && found.node+L"|"+found.module==saved) viewer.bridge=std::move(found);
             }
         }
-        Theme(systemTheme?ThemeMode::Auto:ThemeMode::Light);
+        Theme(systemTheme?ThemeMode::Auto:manualDark?ThemeMode::Dark:ThemeMode::Light);
         configureFonts();
-        if (!selected[0]) service=selected[1]?1:selected[3] || !imports.path.empty()?3:0;
+        restorePins();
     }
     void updateSubtitle() {
         auto a=current();
@@ -465,21 +554,24 @@ struct Panel final : Window {
             label->wrap=true;
             label->secondary=role==TextRole::Caption;
         };
-        switcher->select(order[service],animate);
+        switcher->select(activeSlot,animate);
         auto extra=selected[3];
-        int logo=extra?logoId(extra->profile.provider):3;
-        if (tabs[3]->logo.service!=logo) tabs[3]->logo=ServiceIcon{logo};
-        tabs[3]->SetLabel(extra?shortName(extra->profile.platform(),82):L"更多平台");
-        for (int i:order) {
-            auto tab=tabs[i];
+        for (int pos=0;pos<3;++pos) {
+            auto tab=tabs[order[pos]];
+            auto account=pinned(pos);
+            auto& key=pins.keys[pos];
+            int logo=logoId(account && account->profile.imported?account->profile.provider:key);
+            if (tab->logo.service!=logo) tab->logo=ServiceIcon{logo};
+            tab->SetLabel(account?shortName(account->profile.platform(),82):
+                key==L"codex"?L"Codex":key==L"antigravity"?L"Antigravity":L"更多平台");
             tab->value=-1;
-            if (i<2 && selected[i] && selected[i]->usage()) {
-                auto u=qb::visibleUsage(selected[i]->groups,i==1 && hideClaude).value_or(qb::Usage{});
+            if (account && !account->profile.extra() && account->usage()) {
+                auto u=qb::visibleUsage(account->groups,account->profile.google() && hideClaude).value_or(qb::Usage{});
                 auto n=u.five.remaining>=0?u.five.remaining:u.week.remaining;
                 if (n>=0) tab->value=used?100-n:n;
             }
-            if (i==3 && extra) {
-                auto n=extra->bars(hideClaude).five.remaining;
+            if (account && account->profile.extra()) {
+                auto n=account->bars(hideClaude).five.remaining;
                 if (n>=0) tab->value=used?100-n:n;
             }
             tab->Invalidate();
@@ -492,10 +584,9 @@ struct Panel final : Window {
         dashboard->visible=service==0 || (spec && *spec->dashboard);
         statusPage->visible=service<2;
         auto a=current();
-        auto count=std::count_if(accounts.begin(),accounts.end(),[&](auto& p){return p->profile.tab()==service;});
-        heading->choose=!overview && (count>1 || (service==3 && extra));
-        heading->SetLabel(overview?Str(L"账号总览"):tabs[service]->GetLabel());
-        heading->account=(!overview && a && (a->profile.google() || !a->profile.home.empty() || count>1))?a->profile.name():L"";
+        heading->choose=!overview && a;
+        heading->SetLabel(overview?Str(L"账号总览"):tabs[order[activeSlot]]->GetLabel());
+        heading->account=(!overview && a)?shortName(a->profile.name(),113):L"";
         heading->plan=overview?(used?L"已用额度":L"剩余额度"):a && a->usage()?a->usage()->plan:L"";
         if (service==3 && extra) {
             auto title=shortName(extra->profile.platform(),138);
@@ -504,7 +595,7 @@ struct Panel final : Window {
             heading->plan=shortName(wide(extra->data.plan),62);
         }
         updateSubtitle();
-        heading->SetTips(heading->choose?L"点击账号名切换，点击更新时间刷新":L"点击刷新  ·  F5");
+        heading->SetTips(heading->choose?L"点击切换或移除当前平台的账号，点击更新时间刷新":L"点击刷新  ·  F5");
         if (!a) line(service==1?L"通过官方 CLI 读取本机登录，或添加独立账号。":L"点击下方「添加账号」开始监控额度。",TextRole::Caption);
         if (!reportError.empty() && (overview || service==3)) line(reportError,TextRole::Caption);
         if (!viewerMessage.empty()) line(viewerMessage,TextRole::Caption);
@@ -518,7 +609,11 @@ struct Panel final : Window {
                     auto id=logoId(profile.provider);
                     auto& symbol=providerIcons.try_emplace(id,ServiceIcon{id}).first->second;
                     list->Add(new OverviewTitle(symbol,profile.title(),profile.title(),false));
-                } else list->Add(new OverviewTitle(tabs[profile.google()]->logo,profile.name(),profile.title(),account->viewerActive));
+                } else {
+                    int id=int(profile.google());
+                    auto& symbol=providerIcons.try_emplace(id,ServiceIcon{id}).first->second;
+                    list->Add(new OverviewTitle(symbol,profile.name(),profile.title(),account->viewerActive));
+                }
                 first=false;
             }
             if (account->profile.extra()) {
@@ -596,6 +691,7 @@ struct Panel final : Window {
         list->InvalidateLayout();
     }
     bool persist(const qb::Profile* added=nullptr,const Account* removed=nullptr) {
+        if (demo) return false;
         std::vector<qb::Profile> profiles;
         for (auto& a:accounts) if (a.get()!=removed) profiles.push_back(a->profile);
         if (added) profiles.push_back(*added);
@@ -604,7 +700,8 @@ struct Panel final : Window {
         return false;
     }
     void save() { persist(); updateTray(); }
-    void addService(const qb::ServiceSpec& spec) {
+    void addService(const qb::ServiceSpec& spec,int slot=-1) {
+        editSlot=slot;
         qb::ServiceSetup setup;
         bool hasDesktop=false;
         for (auto& a:accounts) if (a->profile.provider==qb::utf16(spec.id)) {
@@ -641,9 +738,9 @@ struct Panel final : Window {
         if (!persist(&profile)) return qb::forgetKey(profile);
         closeEditor();
         append(std::move(profile));
-        selected[3]=accounts.back().get();
-        selected[3]->start(false,int(accounts.size()-1));
-        select(3);
+        auto a=accounts.back().get();
+        a->start(false,int(accounts.size()-1));
+        showAccount(a,editSlot>=0?editSlot:pins.destination(providerKey(a->profile),-1));
     }
     void syncImports() {
         Str active;
@@ -673,6 +770,14 @@ struct Panel final : Window {
         }
         imports.pending.clear();
         if (!selected[3]) for (auto& a:accounts) if (a->profile.extra()) {selected[3]=a.get();break;}
+        for (int i=0;i<3;++i) if (pins.keys[i].starts_with(L"report:") && !pinned(i)) pins.keys[i].clear();
+        fillVacancies();
+        if (service==3) {
+            if (auto a=pinned(activeSlot)) {
+                service=a->profile.tab();
+                selected[service]=a;
+            } else { service=2; activeSlot=3; }
+        }
     }
     void manageReport(bool disconnect) {
         if (imports.worker.joinable()) return warn(L"正在读取报告，请稍后再试。");
@@ -690,7 +795,7 @@ struct Panel final : Window {
             reportError=L"正在读取 CodexBar 报告…";
             imports.start(true);
             select(2);
-        } else updateTray();
+        } else { savePins(); updateTray(); }
     }
     bool pollImports() {
         if (demo || menuOpen || imports.path.empty()) return false;
@@ -701,6 +806,43 @@ struct Panel final : Window {
         return true;
     }
     void warn(const wchar_t* msg) { MessageBoxW(hwnd,msg,L"QuotaBar",MB_ICONINFORMATION); }
+    void removeAccount(Account* account) {
+        auto it=std::find_if(accounts.begin(),accounts.end(),[&](auto& a){return a.get()==account;});
+        if (it==accounts.end() || account->profile.imported || account->profile.viewer() ||
+            !persist(nullptr,account)) return;
+        const auto key=providerKey(account->profile);
+        const int type=account->profile.tab();
+        bool active=service!=2 && current()==account;
+        if (type==3) qb::forgetKey(account->profile);
+        if (renderedAccount==account) renderedAccount=nullptr;
+        if (selected[type]==account) selected[type]=nullptr;
+        // Jobs write to their own Account. Keep it alive off-list and discard
+        // the result instead of blocking the window or resurrecting the row.
+        account->cancel=true;
+        retiring.push_back(std::move(*it));
+        accounts.erase(it);
+        Account* replacement=nullptr;
+        for (auto& item:accounts) {
+            if (!selected[type] && item->profile.tab()==type) selected[type]=item.get();
+            if (!replacement && providerKey(item->profile)==key) replacement=item.get();
+        }
+        if (!replacement) {
+            preferredAlias.erase(key);
+            int slot=pins.find(key);
+            if (slot>=0) {
+                pins.keys[slot].clear();
+                fillVacancies();
+                savePins();
+            }
+        }
+        if (active) {
+            if (replacement) return showAccount(replacement,activeSlot);
+            if (pinned(activeSlot)) return activateTab(activeSlot);
+            for (int i=0;i<3;++i) if (pinned(i)) return activateTab(i);
+            return select(2);
+        }
+        updateTray();
+    }
     void manage(bool remove,int choice) {
         if (demo || !choice || (remove && size_t(choice)>accounts.size())) return;
         if (remove) {
@@ -714,17 +856,7 @@ struct Panel final : Window {
             }
             if ((*it)->profile.google()) question+=L"\n如已启用 statusLine，请先在设置中移除回调。";
             if (MessageBoxW(hwnd,question.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
-            if ((*it)->worker.joinable() || (*it)->scanning.joinable()) return warn(L"该账号正在查询，请稍后移除");
-            if (!persist(nullptr,it->get())) return;
-            const int id=(*it)->profile.tab();
-            if (id==3) qb::forgetKey((*it)->profile);
-            if (renderedAccount==it->get()) renderedAccount=nullptr;
-            if (selected[id]==it->get()) selected[id]=nullptr;
-            accounts.erase(it);
-            for (auto& item:accounts)
-                if (!selected[id] && item->profile.tab()==id) selected[id]=item.get();
-            if (service==id && !selected[id]) service=selected[0]?0:selected[1]?1:selected[3]?3:2;
-            updateTray();
+            removeAccount(it->get());
             return;
         }
         qb::Profile p;
@@ -778,11 +910,10 @@ struct Panel final : Window {
             if (!_wcsicmp(p.title().c_str(),a->profile.title().c_str()))
                 return warn(L"存在同名账号，请使用不同的目录名");
         append(p);
-        service=p.google();
-        selected[service]=accounts.back().get();
-        list->ScrollTo(0,false);
+        auto added=accounts.back().get();
         accounts.back()->start(false,int(accounts.size()-1),login);
-        save();
+        persist();
+        showAccount(added,pins.destination(providerKey(added->profile),-1));
     }
     void updateTray() {
         render();
@@ -848,7 +979,6 @@ struct Panel final : Window {
             if (keep && keep==entry.id) selected[1]=a;
         }
         if (!selected[1]) for (auto& a:accounts) if (a->profile.google()) { selected[1]=a.get(); break; }
-        if (!selected[0] && service==0 && selected[1]) service=1;
     }
     bool pollViewer(ULONGLONG now) {
         if (demo || !viewerEnabled || menuOpen) return false;
@@ -998,7 +1128,15 @@ struct Panel final : Window {
         reveal.To(0);
         Invalidate();
     }
+    void ReloadTheme() override {
+        Window::ReloadTheme();
+        for (auto menu:{&choices,&trayChoices}) {
+            if (menu->Shown()) menu->Invalidate();
+            if (menu->SubShown()) menu->sub->Invalidate();
+        }
+    }
     void show() {
+        if (systemTheme && CurrentPalette().dark!=SystemUsesDarkTheme()) ReloadTheme();
         bool wasVisible=IsWindowVisible(hwnd);
         closing=false;
         if (!wasVisible) {
@@ -1006,7 +1144,7 @@ struct Panel final : Window {
             page.Set(1);
             editor->opacity=1;
             list->opacity=heading->opacity=1;
-            switcher->select(order[service],false);
+            switcher->select(activeSlot,false);
             for (auto m:meters) m->animateFrom(0);
         }
         if (Animations()) reveal.To(1);
@@ -1089,34 +1227,59 @@ struct Panel final : Window {
         a->start(false,0);
         save();
     }
-    enum class Mode { Tray, Settings, Switch, Add, Catalog, CurrentAgy, About };
-    void catalog(Menu& m) {
+    enum class Mode { Tray, Settings, Switch, Add, Providers, CurrentAgy, About };
+    void catalog(Menu& m,int slot=-1) {
         m.Item(L"连接 CodexBar 报告…",{},L"JSON",[this]{command(30);});
         if (!imports.path.empty()) m.Item(L"断开报告连接",{},L"",[this]{command(31);});
         m.Separator();
         int index=0;
         for (const auto& spec:qb::services) {
             auto method=qb::kimi_desktop::provider(qb::utf16(spec.id))?L"Desktop / API":L"API";
-            m.Item(qb::utf16(spec.name),{},method,[this,index]{command(32,index);});
+            m.Item(qb::utf16(spec.name),{},method,[this,index,slot]{command(32,index,slot);});
             ++index;
         }
     }
     void accountChoices(Menu& listMenu,bool remove) {
+        auto active=remove?nullptr:pinned(activeSlot);
+        int removeIndex=0;
         for (size_t i=0;i<accounts.size();++i) {
             auto a=accounts[i].get();
             if (remove) {
                 if (a->profile.viewer() || a->profile.imported) continue;
                 listMenu.Item(shortName(a->profile.name(),156),{},a->profile.platform(),
                               [this,i]{ command(5,int(i+1)); });
-            } else if (a->profile.tab()==service) {
-                auto label=service==3?a->profile.title():a->profile.name();
-                if (a->viewerActive && label.starts_with(L"● ")) label.erase(0,2);
-                auto& row=listMenu.Check(shortName(label,168),current()==a,
-                                        [this,i](bool){command(int(100+i));});
-                if (a->viewerActive) row.shortcut=L"使用中";
-                else if (a->profile.imported) row.shortcut=L"快照";
-                else if (a->usage()) row.shortcut=a->usage()->plan;
+            } else if (active && providerKey(a->profile)==pins.keys[activeSlot]) {
+                listMenu.Check(shortName(a->profile.name(),210),active==a,
+                    [this,a](bool){showAccount(a,activeSlot);});
+                if (a==active && !a->profile.viewer() && !a->profile.imported) removeIndex=int(i+1);
             }
+        }
+        if (remove || demo || !active) return;
+        if (removeIndex || active->profile.imported) listMenu.Separator();
+        if (removeIndex) listMenu.Item(L"移除当前账号…",{},L"",[this,removeIndex]{command(5,removeIndex);});
+        if (active->profile.imported)
+            listMenu.Item(L"断开报告连接",{},L"",[this]{command(31);});
+    }
+    void providerChoices(Menu& listMenu,int slot) {
+        for (auto& item:accounts) {
+            auto a=item.get();
+            auto key=providerKey(a->profile);
+            if (preferredAccount(key)!=a) continue;
+            int other=pins.find(key);
+            auto& row=listMenu.Check(shortName(a->profile.platform(),180),other==slot,
+                [this,slot,a](bool){showAccount(a,slot);});
+            if (other>=0 && other!=slot) row.shortcut=L"与标签 "+std::to_wstring(other+1)+L" 交换";
+        }
+        for (int native:{0,1}) if (!selected[native]) {
+            listMenu.Check(native?L"Antigravity":L"Codex",pins.keys[slot]==(native?L"antigravity":L"codex"),
+                [this,native,slot](bool){
+                    if (pins.assign(slot,native?L"antigravity":L"codex")) savePins();
+                    select(native);
+                }).shortcut=L"未添加";
+        }
+        if (!demo) {
+            listMenu.Separator();
+            listMenu.Sub(L"添加平台…",[this,slot](Menu& child){catalog(child,slot);});
         }
     }
     const wchar_t* addLabel() const {
@@ -1147,7 +1310,11 @@ struct Panel final : Window {
         }
         m.Check(L"显示已用额度",used,[this](bool){ command(6); });
         m.Check(L"显示具体重置时间",clockTime,[this](bool){ command(7); });
-        m.Check(L"跟随系统深浅色",systemTheme,[this](bool){ command(8); });
+        m.Sub(L"外观",[this](Menu& child){
+            child.Check(L"跟随系统",systemTheme,[this](bool){command(8,0);});
+            child.Check(L"浅色",!systemTheme && !manualDark,[this](bool){command(8,1);});
+            child.Check(L"深色",!systemTheme && manualDark,[this](bool){command(8,2);});
+        }).shortcut=systemTheme?L"跟随系统":manualDark?L"深色":L"浅色";
         m.Separator();
         m.Check(L"悬停时高亮额度卡片",list->highlight,[this](bool){command(40);});
         m.Check(L"统计本地费用和 Token",localCosts,[this](bool){command(41);}).shortcut=L"Codex";
@@ -1182,7 +1349,7 @@ struct Panel final : Window {
         if (mode==Mode::Add && service==0 && !demo) return command(4,1);
         if (mode==Mode::About || mode==Mode::CurrentAgy || (mode==Mode::Add && demo)) {
             menuOpen=true;
-            if (mode==Mode::About) warn(L"QuotaBar 0.5.9  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，服务图标采用其 MIT 许可资源。");
+            if (mode==Mode::About) warn(L"QuotaBar 0.5.12  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，部分服务图标采用其 MIT 许可资源。");
             else if (demo) warn(L"演示模式仅显示模拟账号。正常启动 QuotaBar 即可添加账号。");
             else manage(false,4);
             menuOpen=false;
@@ -1212,21 +1379,20 @@ struct Panel final : Window {
         fly.overflow=overflow;
         menuOpen=true;
         fly.onClose=[this] { menuOpen=false; };
-        fly.present(*this,at,[this,mode,fromTray](Menu& m){
-            if (mode==Mode::Switch) {
-                accountChoices(m,false);
-                if (service==3 && !demo) { m.Separator(); m.Sub(L"添加平台…",[this](Menu& child){catalog(child);}); }
-            }
-            else if (mode==Mode::Catalog && !demo) catalog(m);
+        int slot=activeSlot;
+        for (int i=0;i<3;++i) if (source.widget==tabs[order[i]]) slot=i;
+        fly.present(*this,at,[this,mode,fromTray,slot](Menu& m){
+            if (mode==Mode::Switch) accountChoices(m,false);
+            else if (mode==Mode::Providers) providerChoices(m,slot);
             else if (mode==Mode::Add) addChoices(m);
             else settingsChoices(m,fromTray);
         });
         if (!fly.Shown()) { menuOpen=false; return; }
-        if (mode==Mode::Switch)
+        if (mode==Mode::Switch || mode==Mode::Providers)
             for (int i=0;i<int(fly.rows.size());++i)
                 if (fly.rows[i].checked) { fly.MoveHighlight(i); break; }
     }
-    void command(int id,int choice=0) {
+    void command(int id,int choice=0,int slot=-1) {
         menuOpen=true;
         if (id==1) show();
         if (id==2) refresh();
@@ -1238,7 +1404,7 @@ struct Panel final : Window {
         if (id>=10 && id<=16) agyAction(id);
         if (!demo && id>=30 && id<=32) {
             if (closing || !IsWindowVisible(hwnd)) show();
-            if (id==32) addService(qb::services[choice]);
+            if (id==32) addService(qb::services[choice],slot);
             else manageReport(id==31);
         }
         if (id==21) viewerPermission();
@@ -1270,19 +1436,17 @@ struct Panel final : Window {
                 else syncViewer({});
             }
             else {
-                systemTheme=!systemTheme;
-                Theme(systemTheme?ThemeMode::Auto:ThemeMode::Light);
+                systemTheme=choice==0;
+                manualDark=choice==2;
+                Theme(systemTheme?ThemeMode::Auto:manualDark?ThemeMode::Dark:ThemeMode::Light);
                 ReloadTheme();
             }
             DWORD flags=DWORD(used)|(DWORD(clockTime)<<1)|(DWORD(systemTheme)<<2)|(DWORD(!viewerEnabled)<<3)|(DWORD(hideClaude)<<4)|
-                        (DWORD(!localCosts)<<6)|(DWORD(list->highlight)<<7)|(DWORD(workdays)<<8);
+                        (DWORD(!localCosts)<<6)|(DWORD(list->highlight)<<7)|(DWORD(workdays)<<8)|
+                        (DWORD(!systemTheme)<<11)|(DWORD(manualDark)<<12);
             if (!demo && RegSetKeyValueW(HKEY_CURRENT_USER,qb::reg,L"Display",REG_DWORD,&flags,sizeof flags))
                 warn(L"无法保存显示设置，本次选择仅对当前运行有效");
             updateTray();
-        }
-        if (id>=100 && service!=2 && size_t(id-100)<accounts.size() && accounts[id-100]->profile.tab()==service) {
-            selected[service]=accounts[id-100].get();
-            select(service);
         }
         menuOpen=false;
     }
@@ -1295,8 +1459,12 @@ struct Panel final : Window {
         if (dynamicIcon) DestroyIcon(dynamicIcon);
     }
     bool OnAppMessage(UINT m,WPARAM w,LPARAM l) override {
+        if (systemTheme && (m==WM_THEMECHANGED || m==WM_SETTINGCHANGE || m==WM_SYSCOLORCHANGE)) {
+            ReloadTheme();
+            if (tray) updateTray();
+        }
         if (!editor->visible && m==WM_KEYDOWN && (w==VK_LEFT || w==VK_RIGHT)) {
-            select(order[(order[service]+(w==VK_RIGHT?1:3))%4]);
+            activateTab((activeSlot+(w==VK_RIGHT?1:3))%4);
             return true;
         }
         if (m==WM_KEYDOWN && w==VK_F5) { refresh(); return true; }
@@ -1314,6 +1482,9 @@ struct Panel final : Window {
         if (m==WM_TIMER && w==tick) {
             if (closing && !Visible()) hideNow();
             auto now=GetTickCount64();
+            std::erase_if(retiring,[](auto& a){
+                return (!a->worker.joinable() || a->done) && (!a->scanning.joinable() || a->scanned);
+            });
             int i=0;
             bool changed=pollViewer(now);
             changed|=pollImports();

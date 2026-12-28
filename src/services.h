@@ -37,6 +37,8 @@ inline constexpr ServiceSpec services[]={
      "Authorization: Bearer ","","https://app.cline.bot"},
     {"opencodego","OpenCode Go","OPENCODE_API_KEY","opencode.ai","/zen/go/v1/usage",
      "Authorization: Bearer ","","https://opencode.ai/workspace"},
+    {"openkodo","OpenKodo","OPENKODO_API_KEY","api.openkodo.ai","/api/plugin/usage",
+     "Authorization: Bearer ","","https://openkodo.ai/dashboard/usage"},
     {"openrouter-key","OpenRouter 密钥","OPENROUTER_API_KEY","openrouter.ai","/api/v1/key",
      "Authorization: Bearer ","","https://openrouter.ai/settings/keys"},
 };
@@ -307,6 +309,45 @@ inline void miniMax(ServiceData& out,Json root) {
     }
 }
 
+inline void openKodo(ServiceData& out,Json root) {
+    out.plan=shortName(root,"plan");
+    if (out.plan.empty()) out.plan=shortName(root,"plan_code");
+    // These are shares of a plan. Neither legacy microcredits nor model
+    // request estimates represent a cash balance or a quota percentage.
+    auto window=[&](int minutes,const char* percent,const char* reset) {
+        auto used=count(root,percent);
+        if (used>=0 && used<=100) gauge(out,minutes,remaining(used),timeAt(root,reset));
+    };
+    window(300,"window_5h_used_pct","resets_5h_at");
+    window(10080,"window_7d_used_pct","resets_7d_at");
+    window(43200,"plan_used_pct","period_end");
+
+    auto requests=[](Json obj,const char* usedKey,const char* limitKey)->std::string {
+        auto used=get(obj,usedKey),limit=get(obj,limitKey);
+        if (!yyjson_is_uint(used) || !yyjson_is_uint(limit) || !yyjson_get_uint(limit)) return {};
+        return std::to_string(yyjson_get_uint(used))+" / "+std::to_string(yyjson_get_uint(limit))+" 次";
+    };
+    auto total=requests(root,"requests_5h","requests_limit_5h");
+    if (!total.empty()) {
+        if (!out.metrics.empty() && out.metrics.front().minutes==300)
+            out.metrics.front().text="5 小时请求  ·  "+total;
+        else out.metrics.push_back({"5 小时请求",-1,0,total});
+    }
+    auto model=[&](Json obj) {
+        auto name=shortName(obj,"model"),estimate=requests(obj,"used","limit");
+        if (!name.empty() && !estimate.empty())
+            out.metrics.push_back({name,-1,0,"5h 约 "+estimate});
+    };
+    // model_window repeats the most constrained entry of model_windows.
+    auto before=out.metrics.size();
+    size_t i,n; Json item;
+    yyjson_arr_foreach(get(root,"model_windows"),i,n,item) {
+        if (out.metrics.size()>=32) break;
+        model(item);
+    }
+    if (out.metrics.size()==before) model(get(root,"model_window"));
+}
+
 inline void cline(ServiceData& out,Json data) {
     size_t i,n; Json item;
     yyjson_arr_foreach(get(data,"limits"),i,n,item) {
@@ -402,6 +443,7 @@ inline ServiceData decodeService(std::string_view id,std::string_view raw) {
     else if (id=="minimax" || id=="minimax-cn") service_detail::miniMax(out,root);
     else if (id=="clinepass") service_detail::cline(out,yyjson_obj_get(root,"data"));
     else if (id=="opencodego") service_detail::go(out,yyjson_obj_get(root,"usage"));
+    else if (id=="openkodo") service_detail::openKodo(out,root);
     else service_detail::wallet(out,id,root);
     if (out.error.empty() && out.metrics.empty()) out.error="未找到可识别的额度或余额，请检查套餐或凭证";
     return out;

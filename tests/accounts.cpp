@@ -242,6 +242,15 @@ key = "oauth/kimi-code" # Desktop
     CHECK(setup.local && !setup.prepare(added,L"local",empty) && added.reference==L"claude");
     setup.init(*qb::serviceFor(L"copilot"),false);
     CHECK(!setup.local && setup.method==qb::AuthMethod::Key);
+    auto openKodo=qb::serviceFor(L"openkodo");
+    CHECK(openKodo && std::string_view(openKodo->host)=="api.openkodo.ai" &&
+          std::string_view(openKodo->path)=="/api/plugin/usage" &&
+          std::string_view(openKodo->authPrefix)=="Authorization: Bearer " &&
+          std::string_view(openKodo->env)=="OPENKODO_API_KEY");
+    setup.init(*openKodo,false);
+    CHECK(!setup.local && setup.method==qb::AuthMethod::Key && !setup.kimi());
+    setup.method=qb::AuthMethod::Environment;
+    CHECK(!setup.prepare(added,L"test",empty) && added.reference==L"env" && added.provider==L"openkodo");
     std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"second","expires_at":4102444800000})";
     auto stamp=fs::last_write_time(file);
     CHECK(!kd::load(L"kimi",result) && result==L"second" && stamp==fs::last_write_time(file));

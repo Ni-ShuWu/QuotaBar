@@ -81,7 +81,8 @@ inline std::vector<Profile> loadProfiles() {
             p.provider=line.substr(1,pos-1);
             p.alias=line.substr(pos+1,second-pos-1);
             p.reference=line.substr(second+1);
-            if (p.reference.find(L'|')==Str::npos) profiles.push_back(std::move(p));
+            // A demo entry has no authorization source and cannot be queried.
+            if (!p.reference.empty() && p.reference.find(L'|')==Str::npos) profiles.push_back(std::move(p));
             continue;
         }
         Profile p{line.substr(0,pos),line.substr(pos+1)};
@@ -100,6 +101,7 @@ inline bool saveProfiles(const std::vector<Profile>& profiles) {
     Str data;
     for (auto& p:profiles) {
         if (p.viewer() || p.imported) continue;
+        if ((p.extra() && p.reference.empty()) || (!p.home.empty() && !local(p.home))) return false;
         if (p.extra()) {
             data+=L"@"+p.provider+L"|"+p.alias+L"|"+p.reference;
             data.push_back(0);
