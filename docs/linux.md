@@ -2,9 +2,13 @@
 
 Linux 版使用 Qt 6 托盘，和 Windows 版共用 C++ 额度解析器。GitHub Actions 的 Linux 构建提供 Ubuntu 24.04 x86_64 的压缩包，依赖系统 Qt。其他发行版可从源码编译。
 
+<p align="center">
+  <img src="screenshots/linux-codex.png" width="366" alt="Linux 版 Codex 离线演示，显示每周额度、费用和 Token 统计">
+</p>
+
 ## 先试效果
 
-在 Ubuntu 24.04 上解压 Actions 下载的 ZIP 后，进入包含 tar.gz 的目录运行
+在 [Linux 构建记录](https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml?query=branch%3Amain) 选择一次成功的运行，下载 **QuotaBar-linux-x86_64** 并解压 ZIP。在 Ubuntu 24.04 上进入包含 `tar.gz` 的目录运行以下命令。
 
 ```sh
 sudo apt install libqt6widgets6 libqt6network6 qt6-qpa-plugins ca-certificates fonts-noto-cjk
@@ -51,3 +55,5 @@ ctest --test-dir build --output-on-failure
 ```
 
 可执行 `cmake --install build --prefix "$HOME/.local" --strip` 安装到个人目录，需确保桌面会话的 PATH 包含 `~/.local/bin`。只编译解析器测试时，配置阶段传入 `-DQUOTABAR_BUILD_LINUX=OFF` 即可跳过 Qt。
+
+[返回项目首页](../README.md) · [Windows 指南](windows.md)

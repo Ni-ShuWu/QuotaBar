@@ -1,106 +1,97 @@
-# QuotaBar
+<p align="center">
+  <img src="src/linux/quotabar.svg" width="64" height="64" alt="">
+</p>
 
-Windows 和 Linux 的多账号托盘额度面板。支持 Codex、Google Antigravity 和 16 个在线查询入口，也可以读取 CodexBar 的本地 JSON 报告。
+<h1 align="center">QuotaBar</h1>
 
-- Windows 11 使用 C++20 和 Micula，单个 x64 EXE，目标小于 1,000,000 字节。无需 WebView2、WSL 或 .NET。可读取本机 Context Viewer 账号池，Antigravity CLI 模式另需官方 agy.exe。
-- [Linux 安装、托盘与编译](docs/linux.md) 使用 Qt 6，提供 Ubuntu 24.04 x86_64 压缩包。支持 Codex 多目录、当前 agy 和 Claude Code 登录、环境变量及本地报告。无托盘环境会打开窗口。
+<p align="center">在 Windows 和 Linux 系统托盘里，查看多个 AI 账号的剩余额度、重置时间和用量趋势。</p>
 
-## 更多平台
+<p align="center">
+  <a href="https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml"><img src="https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows 构建状态"></a>
+  <a href="https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml"><img src="https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml/badge.svg?branch=main" alt="Linux 构建状态"></a>
+</p>
 
-选择「更多平台」添加 Claude、GitHub Copilot、Kimi Code、Z.ai / 智谱、MiniMax、DeepSeek、OpenRouter、Moonshot、SiliconFlow、Cline Pass 或 OpenCode Go。16 个入口包含地区和查询方式的不同选项，详见[服务列表和凭据说明](docs/services.md)。窗口、余额和预算按服务实际返回的字段显示。
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="docs/windows.md">Windows 指南</a> ·
+  <a href="docs/linux.md">Linux 指南</a> ·
+  <a href="docs/services.md">支持的服务</a> ·
+  <a href="#从源码构建">从源码构建</a>
+</p>
 
-Windows 顶栏第三项会变为选中的平台，再点一次可以切换平台、账号或继续添加。直接输入的密钥保存在 Windows 凭据管理器中，移除对应账号时一并删除。也可以指定从环境变量读取，Claude 支持只读本机 Claude Code 登录文件。注册表仅保存服务标识、别名及凭据引用。
+<p align="center">
+  <img src="docs/screenshots/windows-codex.png" width="274" alt="Windows 深色模式下的 Codex 每周额度、预计耗尽时间和 30 天费用图">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/windows-antigravity.png" width="300" alt="Windows 浅色模式下的 Antigravity 分模型额度与重置时间">
+</p>
+<p align="center"><sub>Windows 离线演示 · Codex 与 Antigravity · <a href="docs/linux.md">查看 Linux 界面</a></sub></p>
 
-[连接 CodexBar 报告](docs/codexbar.md) 可显示上游其他平台的快照。Windows 会检查本地文件更新，Linux 刷新时重读。报告需要单独导出，断开连接会保留源文件。
+## 快速开始
 
-## 额度卡片和费用历史
+登录 GitHub，打开下表中对应的构建记录，选择 `main` 上最近一次成功的运行，在 **Artifacts** 中下载压缩包。
 
-- 额度和重置时间在同一行。进度条的细线标记当前时刻按计划应剩余或用掉的比例。默认保留主题底色，悬停图表可查看当日数据。可选的「悬停时高亮额度卡片」只在指针停留时显示蓝色高亮。
-- 当服务给出有效周期和重置时间，且周期已过 3%，卡片会显示进度差和预计耗尽时间。差距在两个百分点以内视作进度正常。可指定每周工作 4、5、6 或 7 天，从当地时间周一开始计算。
-- 选择「自动」时，Codex 在积累至少 3 个合格周后使用近期加权曲线预测，5 个合格周后可显示提前耗尽概率。其余情况按均匀消耗计算。Windows 在当前用户注册表中按账号标识的散列保存最近 8 周的时间、周重置点和百分比样本。历史不包含登录令牌或对话内容。
-- Codex 支持[订阅日期](docs/subscription.md)。有确切依据时显示到期、续费或有效期，接口不可用时仍可查看额度。
-- 「统计本地费用和 Token」默认开启。每个 Codex 目录单独在后台读取本地会话，显示今日、最新一天、当前额度周期和近 30 天的数据。悬停在柱状图上查看每日明细。Windows 下可点击图表切换 Token 和费用。详见[统计与定价说明](docs/cost.md)。
-- 费用按模型单价折算，实际订阅账单以服务提供商为准。估算周期代表没有精确边界，≥ 表示已知下限。没有可用记录时不会生成演示数字。
+| 平台 | 构建产物 | 启动方式 |
+| --- | --- | --- |
+| [Windows 11 x64](https://github.com/Pimeng/QuotaBar/actions/workflows/windows.yml?query=branch%3Amain) | `QuotaBar-x64` | 解压后运行 `QuotaBar.exe`，无需安装 |
+| [Linux x86_64](https://github.com/Pimeng/QuotaBar/actions/workflows/linux.yml?query=branch%3Amain) | `QuotaBar-linux-x86_64` | [安装 Qt 6 运行库](docs/linux.md#先试效果)，解开 ZIP 内的 `.tar.gz`，运行 `./QuotaBar/bin/quotabar` |
 
-## Windows 账号总览
+**想先看看界面？** 在 Windows 上运行 `.\QuotaBar.exe --demo`，在 Linux 上运行 `./QuotaBar/bin/quotabar --demo`。演示使用模拟数据，不读取登录文件，也不联网。
 
-- 正常启动后常驻 Windows 通知区域。左键打开额度面板，右键打开快捷菜单。点击常显图标时，面板和菜单贴齐任务栏。点击隐藏区图标时，两者在该图标正上方展开，底边贴齐系统浮窗顶边，靠近屏幕边缘时横向调整以免出界。QuotaBar 不会主动关闭系统浮窗。刷新或切换标签时保持对齐。再次点击、点击面板外或按 Esc 收起。
-- 点击顶部图标或按左右方向键切换 Codex、Antigravity、其他平台和「总览」。同一服务添加多个账号后，点击账号名切换。总览可同时比较全部账号和模型组。每五分钟独立更新，单个账号失败不影响其他账号。点击更新时间、按 F5 或右键托盘选择「立即刷新」均可立即查询。
-- 「添加账号」跟随当前标签页，设置菜单和托盘菜单也沿用当前选择。Codex 页直接打开登录目录选择器，移除过默认账号后也可在设置中恢复。Antigravity 页仅显示本机登录、新建独立账号和导入已有目录。总览页按服务分组显示全部入口。
-- 账号切换、添加和移除、设置及托盘右键菜单均跟随面板主题。默认浅色，可在「设置」里勾选「跟随系统深浅色」。从面板打开添加账号、切换账号或设置菜单时，菜单对准点击处向上展开。上方空间不足时可向下展开或滚动。用键盘打开时，菜单对准当前按钮中央。菜单打开时可用方向键浏览，Enter 选择，Esc 逐级返回。
-- 展开、收起、切换服务和更新额度时会平滑过渡。动画跟随 Windows「设置 → 辅助功能 → 视觉效果 → 动画效果」，关闭后直接显示最终状态。
-- 总览使用顶部同款图标区分服务，绿色「使用中」表示 Context Viewer 当前登录的账号。Antigravity 各模型的 5 小时和每周额度按列对齐。
-- 「设置 → 隐藏 Claude 额度」默认关闭。开启后对所有 Antigravity 账号生效，隐藏 Claude 及与 GPT 共用的额度组，独立 GPT 组仍显示。详情、总览、顶部和托盘摘要同步更新，不改变额度采集和本地快照。
-- Codex 和 Antigravity 的托盘图标显示所选账号各可见模型组中每个周期剩余最少的额度。有两个周期时上方是 5 小时、下方是每周，只有一个周期时仅显示一条。其他平台优先展示前两个有效百分比。总览下优先显示当前 Codex 账号。悬停查看各账号的周期摘要，过长会截断。0% 仍是有效数据。
-- 「设置」或托盘右键菜单可移除账号、切换剩余量与已用量、切换倒计时与本地重置时间。
-- 「用量仪表盘」和「服务状态」通过默认浏览器打开相应网站，使用浏览器自身的登录状态。不会把所选账号的凭据传给浏览器。
-- `QuotaBar.exe --demo` 会展开一次面板，使用两组 Codex、两组 Antigravity 以及 Claude 和 DeepSeek 模拟数据，其中首个账号只有周额度。不读取登录文件、不启动 CLI、不联网。
-- 「移除」对登录目录仅移除监控记录，不注销或删除登录文件。注册表 HKCU\Software\QuotaBar 的 Profiles 保存目录、CLI 位置与各账号的数据源，Display 保存显示偏好。名称取自目录名，同一服务请用不同名称。账号按登录目录区分，无法检测不同目录是否登录了相同账号。
+正常启动后，左键点击托盘图标展开面板，右键打开快捷菜单。点击账号名切换账号，打开「总览」比较不同账号的额度。在线账号默认每 5 分钟刷新一次，也可以按 <kbd>F5</kbd> 手动刷新。Linux 桌面没有系统托盘时会显示独立窗口。
 
-菜单布局和交互参考 [CodexBar](https://github.com/steipete/CodexBar)，服务图标取自其 MIT 许可资源，见 [NOTICE.txt](NOTICE.txt)。
+## 连接账号
 
-## Codex
+| 来源 | 如何接入 |
+| --- | --- |
+| **Codex** | 首次启动自动查找 `CODEX_HOME`，未设置时使用 `~/.codex`。多个账号可分别添加含 `auth.json` 的登录目录。 |
+| **Google Antigravity** | 两端都能读取当前 `agy` 登录。Windows 还支持[独立账号、statusLine 快照和 Context Viewer 账号池](docs/windows.md#google-antigravity)。 |
+| **Claude、GitHub Copilot、Kimi Code、DeepSeek 等** | 在 Windows 选择「更多平台」，在 Linux 选择「添加账号」。[16 个查询入口](docs/services.md)涵盖不同地区和计费方式。 |
+| **CodexBar** | [导入本地 JSON 报告](docs/codexbar.md)，在源文件更新后刷新即可查看新快照。 |
 
-首次启动监控 CODEX_HOME，未设置时使用用户目录下的 .codex。添加其他账号时请选择含 auth.json 的独立文件夹。可在单独的 PowerShell 窗口为每个账号完成 CLI 登录，例如：
+## 读懂额度面板
 
-~~~powershell
-$env:CODEX_HOME = "$env:LOCALAPPDATA\CodexProfiles\work"
-New-Item -ItemType Directory -Force $env:CODEX_HOME
-codex login
-~~~
+- **还剩多少？** 面板只显示服务返回的额度周期。账号只有周额度时，只显示每周进度和重置时间。
+- **能撑到重置吗？** 进度条上的细线标出按计划消耗时的额度。QuotaBar 会根据消耗速度估算耗尽时间，也可按每周工作天数调整预测。
+- **最近用了多少？** Codex 面板汇总当天、当前周期和近 30 天的 Token 与估算费用。悬停在柱状图上查看每日明细。费用按模型单价折算，`≥` 表示已知下限，实际账单以服务商为准。
 
-关闭该终端后，从原有桌面环境启动 QuotaBar。只支持 ChatGPT 文件登录。程序只读 auth.json，向 ChatGPT 查询额度，必要时使用同一账号查询订阅日期，或读取该账号登录文件中已有的套餐有效期。请求禁用重定向，不刷新或写回登录。接口为非公开接口，失效时需在相应目录重新登录。
+了解[费用估算与日志范围](docs/cost.md)和[订阅日期的判断依据](docs/subscription.md)。
 
-## Google Antigravity
+## 数据与隐私
 
-### Context Viewer 账号池
+在线查询会向对应服务发送必要的认证信息。Windows 可将手动输入的密钥保存在系统凭据管理器中，两端都支持从环境变量读取密钥。Codex 的本地用量统计默认开启，在本机扫描会话日志，可在设置里关闭。
 
-安装 [Antigravity Context Viewer](https://github.com/elvisc06/antigravity-context-viewer) 并在插件里添加账号后，QuotaBar 默认显示本机账号池。点击 Antigravity 页的账号名切换查看，菜单里的勾选表示正在查看的账号，「使用中」和标题旁的 ● 标记插件当前账号，切换查看不会更改 Desktop 登录。邮箱部分隐藏，账号增删和登录仍在插件中管理。可在「设置 → Antigravity · Context Viewer」关闭「显示本地账号池」。
+Context Viewer 默认读取本地缓存。只有在 Windows 设置中明确启用主动请求后，手动刷新才会调用插件查询账号池。提交问题时请先遮盖邮箱和账号标识，勿上传登录文件、密钥或原始报告。
 
-- 每 5 秒检查一次本地文件变化，按插件快照原始采集时间标记过期。F5、点击更新时间或托盘「立即刷新」默认仅重新读取插件缓存。CLI 与独立账号保留各自的刷新方式，不根据邮箱猜测是否与账号池重复。
-- 支持 %LOCALAPPDATA%\AntigravityContextMeter（或本地 AG_METER_STATE_DIR）的 accounts_state_v1.json 与 quota_intervals_v1.json。旧版使用 accounts_v1.json，该文件可能同时含登录信息。程序在内存中就地解析，清除输入缓冲区，仅保留脱敏标识、账号状态及额度显示数据，不读取凭据保险库，不将插件账号复制到 QuotaBar 目录或注册表。
-- **主动请求默认关闭**。在「设置 → Antigravity · Context Viewer → 允许手动刷新时主动请求额度」确认本机 Node.js 和插件模块路径后，手动刷新会通过已安装插件的 `refresh_quota` 操作核对整个账号池。每次至少间隔 60 秒，超时 120 秒。启动、定时检查、「仅重新读取本地快照」不会触发该操作。
-- 主动请求需要安装可用的 Node.js 和带有 lib\meter-accounts.js 的插件。程序从插件 installation.json 的 cliPath 定位模块。只对可信的本地安装启用，授权路径记录在 HKCU\Software\QuotaBar 的 ViewerBridge，路径变化后需重新确认。该接口属于插件内部实现，版本变化可能影响兼容性。
-- 插件会按自己的直查许可、账号状态和限流策略决定是否向 Google 发起请求，并可能更新其缓存与认证状态。若提示未允许直查，请核对 Context Viewer 的备用账号直查选项。QuotaBar 不强制覆盖该选项，失败时保留可用快照。
+## 从源码构建
 
-### 使用本机登录
+需要 CMake 3.24+ 和支持 C++20 的编译器。首次配置会下载依赖源码。
 
-1. 需要 [Antigravity CLI 1.5.22 或更高版本](https://antigravity.google/docs/cli/commands/usage/)。[Google 的统一登录](https://antigravity.google/docs/install/?tab=cli)支持在本机共享 Desktop 和 CLI 的登录，但 Desktop 安装目录不一定包含 agy.exe。Gemini API Key 不支持 usage。
-2. 切到 Antigravity，点击「使用当前 Antigravity 登录…」，或在「添加 Antigravity 账号」中选「使用当前登录」。确认 CLI 的路径后，QuotaBar 调用 `agy --version` 和 `agy usage --json`，跟随 CLI 当前登录，无须复制凭据。程序只显示「当前登录」，usage 不提供邮箱，切换登录后请手动刷新。
-3. 优先复用已确认的 CLI 路径。首次添加时检查 ANTIGRAVITY_CLI_PATH、%APPDATA%\QuotaBar\Antigravity\bin\agy.exe、%LOCALAPPDATA%\agy\bin\agy.exe、用户目录下的 .local\bin 和 PATH，也可以手动选择。QuotaBar 本身不会自动安装 CLI。
-4. 需要登录时可在「设置 → Antigravity · 账号名 → 登录此账号」启动官方 CLI。后台查询不执行 login，也不读取 Google 登录凭据内容。
+<details>
+<summary>Windows · Visual Studio 2022 或更高版本，C++ 桌面开发工具和 Windows SDK</summary>
 
-### 独立账号
-
-- 「添加 Antigravity 账号 → 新建独立账号」自动创建 `%APPDATA%\QuotaBar\Antigravity\Profiles\Account-01` 等新目录，并打开 agy login。完成后按 F5。已有独立账号可用「导入已有目录」选择包含 .gemini 的 HOME 目录。旧版已保存的账号继续使用原路径。
-- 独立账号仅在子进程中设置 HOME、USERPROFILE 和 AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1。只在对应目录下存在 .gemini\antigravity-cli\antigravity-oauth-token 或其 -unified 版本时查询。该开关未公开，CLI 升级可能改变行为，请对照各自的 CLI 会话核对登录。独立查询失败时不会改查默认账号。请避免将账号目录同步到公共位置。
-- 工作目录和快照在 `%APPDATA%\QuotaBar\Antigravity` 下按目录区分。当前登录仍沿用官方 CLI 的用户设置和系统凭据管理。移除监控记录不会清除 CLI 数据。
-
-### 额度来源与 statusLine
-
-在「设置 → Antigravity · 账号名」为当前选中的 Antigravity 账号单独选择来源。
-
-- **自动** 优先调用 CLI，失败时显示该目录最近的快照、原始采集时间和失败原因。切换 Google 登录后旧快照可能属于之前的登录，请等新事件更新。
-- **仅查询 CLI** 每五分钟查询一次。版本检查限时 3 秒，整个查询限时 90 秒，输出上限 1 MiB。
-- **仅读取 statusLine 快照** 不启动 CLI 或发起额度请求。约每两秒检查快照是否变化，退出 agy 后仍可查看。
-
-如需[官方 statusLine](https://antigravity.google/docs/cli/statusline/)，先将 QuotaBar.exe 放到固定位置。在对应账号子菜单选择「启用 statusLine 回调…」，确认修改该账号的 `.gemini\antigravity-cli\settings.json`。当前登录位于 %USERPROFILE% 下，独立账号在各自的 HOME 下。仅支持标准 JSON，会重新排版，保留其他设置，不覆盖已有第三方回调。选择「打开此账号的 agy」启动新的交互会话，等待第一条带额度的事件。移动或升级 EXE、更换回调或移除账号前，先用原程序「移除 statusLine 回调…」。
-
-回调 `--antigravity-statusline <账号目录标识>` 从标准输入接收最多 1 MiB 的事件，正常时不输出内容。只保存额度项、重置时间和采集时间至 Snapshots 目录。空事件、错误输入和更早的事件不会覆盖快照，相同内容在一分钟内合并。原始会话和提示词不写入快照。
-
-解析支持 usage 成功响应和直接的 groups、summary 或 response 数据，识别蛇形、驼峰及嵌套额度字段。各模型组单独显示，缺失或停用的窗口不显示百分比。周额度用尽导致 5 小时窗口停用时会提示。没有有效重置时间时只显示额度。statusLine 的剩余数量按实际数值显示，不换算为百分比。
-
-测试目录里的模拟 agy.exe 只用于离线验证，不能用于实际登录。排查问题时不要公开凭据、请求头或原始响应。
-
-## 构建
-
-安装 VS 2022 C++ 桌面开发工具、Windows SDK 和 CMake 3.24+。首次配置会下载校验过 SHA-256 的 Micula 和 yyjson 源码。依赖版本见 CMakeLists.txt，第三方许可见 NOTICE.txt，随程序嵌入资源 101。
-
-~~~powershell
+```powershell
 cmake -S . -B build -A x64
 cmake --build build --config MinSizeRel --parallel
 ctest --test-dir build -C MinSizeRel --output-on-failure
-(Get-Item build/MinSizeRel/QuotaBar.exe).Length
-~~~
+.\build\MinSizeRel\QuotaBar.exe --demo
+```
 
-Linux 只运行解析器测试可指定 `-DQUOTABAR_BUILD_LINUX=OFF`。Windows 交叉编译可使用 LLVM-MinGW UCRT，指定目标系统 Windows 和 x86_64-w64-mingw32 的 clang、clang++、windres。
+</details>
+
+<details>
+<summary>Linux · Qt 6.2+、Ninja 和 C++20 编译器</summary>
+
+在 Ubuntu 24.04 上可按[构建指南](docs/linux.md#编译和离线测试)安装依赖。
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+./build/src/linux/quotabar --demo
+```
+
+</details>
+
+## 致谢
+
+QuotaBar 的菜单交互、用量估算和服务图标参考或改编自 [CodexBar](https://github.com/steipete/CodexBar)。Windows 界面使用 [Micula](https://github.com/Tianming-Wu/micula)，Linux 界面使用 Qt 6，两端共用基于 [yyjson](https://github.com/ibireme/yyjson) 的解析器。详见[第三方许可与声明](NOTICE.txt)。
