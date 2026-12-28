@@ -4,6 +4,8 @@
 #include "popup_menu.h"
 #include "tray_meter.h"
 #include "tray_position.h"
+#include "dashboard.h"
+#include "demo_cost.h"
 #include <commctrl.h>
 #include <map>
 #include <thread>
@@ -100,7 +102,55 @@ struct Account {
         auto minutes=(GetTickCount64()-updated)/60000;
         return minutes?std::to_wstring(minutes)+L" 分钟前更新":Str(L"刚刚更新");
     }
-    ~Account() { cancel=true; if (worker.joinable()) worker.join(); }
+    qb::PaceHistory history;
+    Str historyKey;
+    std::string pendingId;
+    qb::CostScanner scanner;
+    qb::CostSummary costs,pendingCosts;
+    std::thread scanning;
+    std::atomic<bool> scanned=false;
+    void recordPace() {
+        auto u=usage();
+        if (!u || u->error || profile.tab()!=0) return;
+        Str key=pendingId.empty()?Str():L"Pace-"+std::to_wstring(qb::cost::fingerprint(pendingId));
+        if (key!=historyKey) {
+            historyKey=key;
+            history={};
+            if (!key.empty()) {
+                std::string raw(150000,0);
+                DWORD bytes=DWORD(raw.size());
+                if (!RegGetValueW(HKEY_CURRENT_USER,qb::reg,key.c_str(),RRF_RT_REG_BINARY,nullptr,raw.data(),&bytes))
+                    history.decode({raw.data(),bytes});
+            }
+        }
+        if (key.empty() || !history.observe(u->week,std::time(nullptr))) return;
+        auto data=history.encode();
+        RegSetKeyValueW(HKEY_CURRENT_USER,qb::reg,key.c_str(),REG_BINARY,data.data(),DWORD(data.size()));
+    }
+    void readCosts(bool demo) {
+        if (profile.tab()!=0 || scanning.joinable()) return;
+        if (demo) { costs=qb::demoCosts(); return; }
+        Str home=profile.home;
+        if (home.empty()) home=qb::env(L"CODEX_HOME");
+        if (home.empty()) home=qb::env(L"USERPROFILE")+L"\\.codex";
+        if (!qb::local(home)) return;
+        const auto reset=usage()?usage()->week.reset:0;
+        scanned=false;
+        scanning=std::thread([this,home,reset]{
+            try { pendingCosts=scanner.scan(home,std::time(nullptr),reset); }
+            catch (...) { pendingCosts={}; pendingCosts.partial=true; }
+            scanned=true;
+        });
+    }
+    bool applyCosts(bool enabled) {
+        if (!scanned) return false;
+        scanning.join();
+        scanned=false;
+        if (enabled) costs=std::move(pendingCosts);
+        else { pendingCosts={}; scanner={}; }
+        return true;
+    }
+    ~Account() { cancel=true; if (worker.joinable()) worker.join(); if (scanning.joinable()) scanning.join(); }
     const qb::Usage* usage() const { return groups.empty()?nullptr:&groups.front().usage; }
     bool snapshotChanged(ULONGLONG now) {
         if (!profile.google() || profile.source==qb::Source::Cli || now<checkAfter || worker.joinable()) return false;
@@ -130,7 +180,12 @@ struct Account {
                 } else if (demo) {
                     auto t=std::time(nullptr);
                     pending.groups={{profile.google()?"Gemini Models":"",{{72.0-index*17,t+7260},{48.0+index*8,t+298800}}}};
-                    if (index==0) pending.groups.front().usage={{},{97,t+596700},nullptr,L"Pro"};
+                    if (index==0) {
+                        auto& u=pending.groups.front().usage;
+                        u={{},{56,t+604800-27249},nullptr,L"Pro"};
+                        u.subscription.expiresAt=1799884800;
+                        u.subscription.dateOnly=true;
+                    }
                     if (index==1) pending.groups.front().usage.plan=L"Plus";
                     if (profile.google()) pending.groups.push_back({"Claude & GPT",{{25.0+index*10,t+600},{80,t+240000}}});
                 } else if (login) {
@@ -143,7 +198,7 @@ struct Account {
                     if (passive && profile.source==qb::Source::Auto)
                         pending.fallback=fallback?fallback:(usage()?usage()->error:nullptr);
                 }
-                else pending.groups={{"",qb::fetch(profile.home)}};
+                else pending.groups={{"",qb::fetch(profile.home,&pendingId)}};
             } catch (...) {
                 if (profile.extra()) pendingError=L"查询失败，请稍后重试";
                 else pending.groups=qb::failure(L"查询失败，请稍后重试");
@@ -204,7 +259,9 @@ struct Panel final : Window {
     bool closing=false;
     UINT taskbar=RegisterWindowMessageW(L"TaskbarCreated");
     NOTIFYICONDATAW icon{};
-    ScrollView* list=nullptr;
+    QuotaCard* list=nullptr;
+    bool localCosts=true;
+    int workdays=0;
     AccountColumn* column=nullptr;
     std::vector<std::unique_ptr<Account>> accounts;
     qb::ViewerReader viewer;
@@ -284,7 +341,7 @@ struct Panel final : Window {
         Add(new menu_ui::Divider());
         heading=Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(); }));
         Add(new menu_ui::Divider());
-        list=Add(new ScrollView());
+        list=Add(new QuotaCard());
         column=new AccountColumn();
         column->padX=0;
         column->padY=7;
@@ -327,6 +384,11 @@ struct Panel final : Window {
             systemTheme=flags&4;
             viewerEnabled=!(flags&8);
             hideClaude=flags&16;
+            // v0.5.0 stored an opt-out in bit 5. Blue hover is now opt-in.
+            list->highlight=flags&128;
+            localCosts=!(flags&64);
+            workdays=(flags>>8)&7;
+            if (workdays<4) workdays=0;
             wchar_t saved[4096]{};
             bytes=sizeof saved;
             if (!RegGetValueW(HKEY_CURRENT_USER,qb::reg,L"ViewerBridge",RRF_RT_REG_SZ,nullptr,saved,&bytes)) {
@@ -361,10 +423,10 @@ struct Panel final : Window {
         auto line=[&](Str text,TextRole role=TextRole::Body) {
             auto slot=list->Add(new View());
             auto pad=new StackLayout();
-            pad->padX=inset;
+            pad->padX=service==2?inset:14;
             pad->padY=4;
             slot->SetLayout(pad);
-            auto label=slot->Add(new Label(text,role));
+            auto label=slot->Add(new CardLabel(*list,text,role));
             label->wrap=true;
             label->secondary=role==TextRole::Caption;
         };
@@ -388,6 +450,7 @@ struct Panel final : Window {
             tab->Invalidate();
         }
         bool overview=service==2;
+        list->overview=overview;
         addButton->SetLabel(addLabel());
         quickAgy->visible=service==1 && !selected[1] && !demo;
         auto spec=service==3 && extra && !extra->profile.imported?qb::serviceFor(extra->profile.provider):nullptr;
@@ -438,8 +501,8 @@ struct Panel final : Window {
                     if (metric.remaining>=0 && metric.remaining<=100) {
                         if (overview) line(title+L"   ·   "+percent(used?100-metric.remaining:metric.remaining));
                         else {
-                            auto meter=list->Add(new menu_ui::Meter(shortName(title,255),{metric.remaining,metric.reset},
-                                metric.minutes==10080,false,used,clockTime));
+                            auto meter=list->Add(new menu_ui::Meter(*list,shortName(title,191),{metric.remaining,metric.reset},
+                                metric.minutes,false,used,clockTime,workdays));
                             meter->key={metric.label+std::to_string(idx++),metric.minutes==10080};
                             auto old=previous.find(meter->key);
                             if (old!=previous.end()) {meter->fill=old->second;meter->fill.To(float(meter->value));}
@@ -450,6 +513,7 @@ struct Panel final : Window {
                     if (!metric.text.empty()) line((metric.remaining<0?title+L"   ·   ":L"")+wide(metric.text),
                                                     metric.remaining<0?TextRole::Body:TextRole::Caption);
                 }
+                if (!overview && data.subscription) line(subscriptionText(data.subscription),TextRole::Caption);
                 if (!any && !data.metrics.empty()) line(L"Claude 额度已隐藏",TextRole::Caption);
                 continue;
             }
@@ -475,7 +539,8 @@ struct Panel final : Window {
                 }
                 if (overview) continue;
                 g.usage.eachWindow([&](qb::Period period,qb::WindowData w) {
-                    auto m=list->Add(new menu_ui::Meter(period.label,w,period.weekly,a->profile.google(),used,clockTime));
+                    auto m=list->Add(new menu_ui::Meter(*list,period.label,w,period.weekly?10080:300,
+                        account->profile.google(),used,clockTime,workdays,service==0?&account->history:nullptr));
                     m->key={g.name,period.weekly};
                     auto old=previous.find(m->key);
                     if (old!=previous.end()) {
@@ -484,6 +549,11 @@ struct Panel final : Window {
                     } else if (animate) m->animateFrom(0);
                     meters.push_back(m);
                 });
+            }
+            if (!overview && service==0) {
+                if (auto u=account->usage(); u && u->subscription) line(subscriptionText(u->subscription),TextRole::Caption);
+                if (localCosts && !account->costs.latest.date.empty()) list->Add(new Dashboard(*list,account->costs));
+                else if (localCosts && account->scanning.joinable()) line(L"正在统计本地用量…",TextRole::Caption);
             }
             if (account->groups.empty()) line(account->state,TextRole::Caption);
             else if (!shown) line(L"Claude 额度已隐藏，可在设置中恢复。",TextRole::Caption);
@@ -579,7 +649,7 @@ struct Panel final : Window {
             }
             if ((*it)->profile.google()) question+=L"\n如已启用 statusLine，请先在设置中移除回调。";
             if (MessageBoxW(hwnd,question.c_str(),L"QuotaBar",MB_YESNO|MB_DEFBUTTON2)!=IDYES) return;
-            if ((*it)->worker.joinable()) return warn(L"该账号正在查询，请稍后移除");
+            if ((*it)->worker.joinable() || (*it)->scanning.joinable()) return warn(L"该账号正在查询，请稍后移除");
             if (!persist(nullptr,it->get())) return;
             const int id=(*it)->profile.tab();
             if (id==3) qb::forgetKey((*it)->profile);
@@ -1010,6 +1080,14 @@ struct Panel final : Window {
         m.Check(L"显示具体重置时间",clockTime,[this](bool){ command(7); });
         m.Check(L"跟随系统深浅色",systemTheme,[this](bool){ command(8); });
         m.Separator();
+        m.Check(L"悬停时高亮额度卡片",list->highlight,[this](bool){command(40);});
+        m.Check(L"统计本地费用和 Token",localCosts,[this](bool){command(41);}).shortcut=L"Codex";
+        m.Sub(L"每周工作天数",[this](Menu& child){
+            for (int d:{0,4,5,6,7})
+                child.Check(d?std::to_wstring(d)+L" 天":Str(L"自动 · 优先使用历史用量"),workdays==d,
+                            [this,d](bool){command(42,d);});
+        });
+        m.Separator();
         m.Check(L"隐藏 Claude 额度",hideClaude,[this](bool){ command(9); }).shortcut=L"Antigravity";
         agyMenu(m);
         const bool removable=!demo && std::any_of(accounts.begin(),accounts.end(),
@@ -1035,7 +1113,7 @@ struct Panel final : Window {
         if (mode==Mode::Add && service==0 && !demo) return command(4,1);
         if (mode==Mode::About || mode==Mode::CurrentAgy || (mode==Mode::Add && demo)) {
             menuOpen=true;
-            if (mode==Mode::About) warn(L"QuotaBar 0.4.0  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，服务图标采用其 MIT 许可资源。");
+            if (mode==Mode::About) warn(L"QuotaBar 0.5.5  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，服务图标采用其 MIT 许可资源。");
             else if (demo) warn(L"演示模式仅显示模拟账号。正常启动 QuotaBar 即可添加账号。");
             else manage(false,4);
             menuOpen=false;
@@ -1102,10 +1180,19 @@ struct Panel final : Window {
                 clearMessageAt=GetTickCount64()+5000;
             }
         }
-        if (id==6 || id==7 || id==8 || id==9 || id==20) {
+        if (id==6 || id==7 || id==8 || id==9 || id==20 || (id>=40 && id<=42)) {
             if (id==6) used=!used;
             else if (id==7) clockTime=!clockTime;
             else if (id==9) hideClaude=!hideClaude;
+            else if (id==40) list->highlight=!list->highlight;
+            else if (id==42) workdays=choice;
+            else if (id==41) {
+                localCosts=!localCosts;
+                for (auto& a:accounts) if (a->profile.tab()==0) {
+                    if (localCosts) a->readCosts(demo);
+                    else { a->costs={}; if (!a->scanning.joinable()) a->scanner={}; }
+                }
+            }
             else if (id==20) {
                 if (viewer.worker.joinable()) { warn(L"账号池正在更新，请稍后再试。"); menuOpen=false; return; }
                 viewerEnabled=!viewerEnabled;
@@ -1118,7 +1205,8 @@ struct Panel final : Window {
                 Theme(systemTheme?ThemeMode::Auto:ThemeMode::Light);
                 ReloadTheme();
             }
-            DWORD flags=DWORD(used)|(DWORD(clockTime)<<1)|(DWORD(systemTheme)<<2)|(DWORD(!viewerEnabled)<<3)|(DWORD(hideClaude)<<4);
+            DWORD flags=DWORD(used)|(DWORD(clockTime)<<1)|(DWORD(systemTheme)<<2)|(DWORD(!viewerEnabled)<<3)|(DWORD(hideClaude)<<4)|
+                        (DWORD(!localCosts)<<6)|(DWORD(list->highlight)<<7)|(DWORD(workdays)<<8);
             if (!demo && RegSetKeyValueW(HKEY_CURRENT_USER,qb::reg,L"Display",REG_DWORD,&flags,sizeof flags))
                 warn(L"无法保存显示设置，本次选择仅对当前运行有效");
             updateTray();
@@ -1161,7 +1249,13 @@ struct Panel final : Window {
             changed|=pollImports();
             for (auto& a:accounts) {
                 if (a->profile.viewer() || a->profile.imported) continue;
-                if (a->done) { a->apply(); changed=true; }
+                if (a->done) {
+                    a->apply();
+                    if (!demo) a->recordPace();
+                    if (localCosts) a->readCosts(demo);
+                    changed=true;
+                }
+                changed|=a->applyCosts(localCosts);
                 if (now>=a->next && !a->worker.joinable()) a->start(demo,i);
                 else if (!demo && a->snapshotChanged(now)) a->start(false,i,false,true);
 

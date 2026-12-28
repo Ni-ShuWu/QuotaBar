@@ -4,7 +4,7 @@
 #include <shlwapi.h>
 #include <wrl/client.h>
 #include <ctime>
-#include "quota.h"
+#include "pace.h"
 
 namespace menu_ui {
 using namespace micula;
@@ -366,15 +366,48 @@ struct HeadingRow : MenuTrigger<Button> {
     }
 };
 
+struct QuotaCard : ScrollView {
+    bool highlight=false,active=false,overview=false;
+    void Paint(const Painter& p) override {
+        active=false;
+        if (!highlight || overview) return;
+        for (auto w=surface()?surface()->hovered:nullptr;w;w=w->parent) if (w==this) { active=true; break; }
+        if (active) p.FillRound(rect,5,Rgb(0x0058D0));
+    }
+    D2D1_COLOR_F ink(const Painter& p,bool muted=false) const {
+        if (active) return Rgb(0xFFFFFF);
+        return muted?menu_ui::secondary(p):p.pal->textPrimary;
+    }
+};
+struct CardLabel : Label {
+    const QuotaCard& card;
+    CardLabel(const QuotaCard& c,Str text,TextRole role):Label(text,role),card(c){}
+    void Paint(const Painter& p) override {
+        if (!card.active) return Label::Paint(p);
+        auto palette=*p.pal;
+        palette.textPrimary=palette.textSecondary=Rgb(0xFFFFFF);
+        auto highlighted=p;
+        highlighted.pal=&palette;
+        Label::Paint(highlighted);
+    }
+};
+inline Str durationText(int64_t seconds) {
+    auto m=std::max<int64_t>(1,seconds/60);
+    if (m>=1440) return std::to_wstring(m/1440)+L" 天 "+std::to_wstring(m/60%24)+L" 小时";
+    return (m>=60?std::to_wstring(m/60)+L" 小时 ":Str())+std::to_wstring(m%60)+L" 分钟";
+}
 struct Meter : Widget {
-    using Key=std::pair<std::string,bool>; // model group and weekly flag
+    using Key=std::pair<std::string,bool>;
     Key key;
     motion::Track fill;
+    const QuotaCard& card;
     Str title,amount,when,pace;
-    int64_t reset;
-    double value;
-    bool google;
-    double weeklyRemaining;
+    qb::WindowData window;
+    double value,marker=-1;
+    bool google,used;
+    int minutes,workdays;
+    const qb::PaceHistory* history;
+    mutable bool stacked=false;
     void animateFrom(float start) {
         fill.Set(Animations()?start:float(value));
         fill.To(float(value));
@@ -384,36 +417,62 @@ struct Meter : Widget {
         Widget::Tick(dt);
         fill.Step(dt,0.260f);
     }
-    Meter(Str label,qb::WindowData w,bool weekly,bool isGoogle,bool used,bool clockTime)
-        :title(std::move(label)),reset(w.reset),value(used?100-w.remaining:w.remaining),google(isGoogle),
-         weeklyRemaining(weekly?w.remaining:-1) {
-        amount=percent(value)+(used?L" 已用":L" 剩余");
+    Meter(const QuotaCard& c,Str label,qb::WindowData w,int duration,bool isGoogle,bool showUsed,bool clockTime,
+          int days,const qb::PaceHistory* log=nullptr)
+        :card(c),title(std::move(label)),window(w),value(showUsed?100-w.remaining:w.remaining),google(isGoogle),
+         used(showUsed),minutes(duration),workdays(days),history(log) {
+        amount=(used?L"已用 ":L"剩余 ")+percent(value);
+        title+=L" "+amount;
         fill.Set(float(value));
         update(clockTime);
     }
     bool update(bool clockTime) {
         bool hadPace=!pace.empty();
+        auto old=when;
+        auto now=std::time(nullptr);
         pace.clear();
-        if (auto delta=qb::weeklyPace({weeklyRemaining,reset},std::time(nullptr))) {
-            if (!*delta) pace=L"用量与本周时间进度一致";
-            else pace=Str(*delta>0?L"用量超过本周时间进度 ":L"用量低于本周时间进度 ")+
-                      std::to_wstring(std::abs(*delta))+L" 个百分点";
+        marker=-1;
+        Str tooltip=resetText(window.reset,!clockTime);
+        if (auto v=qb::pace(window,minutes,now,workdays,history)) {
+            marker=used?v->expectedUsed:100-v->expectedUsed;
+            if (!v->deficit) pace=L"进度正常";
+            else pace=Str(v->deficit>0?L"超出进度 ":L"节余 ")+std::to_wstring(std::abs(v->deficit))+L"%";
+            pace+=L" · ";
+            if (window.remaining<=0) pace+=L"额度已用尽";
+            else if (v->runsOutIn>0) pace+=L"预计 "+durationText(v->runsOutIn)+L"后用尽";
+            else pace+=L"可用至重置";
+            if (v->risk>=0) tooltip+=L"\n提前用尽概率 "+std::to_wstring(int(std::round(v->risk*20))*5)+L"%";
         }
-        when=resetText(reset,clockTime);
-        SetAccessibleName(title+L" "+amount+L" "+when+L" "+pace);
-        SetTips(resetText(reset,!clockTime));
+        when=resetText(window.reset,clockTime);
+        SetAccessibleName(title+L" "+when+L" "+pace);
+        SetTips(tooltip);
         Invalidate();
-        return hadPace!=(!pace.empty());
+        return hadPace!=(!pace.empty()) || old!=when;
     }
-    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(pace.empty()?59:78)}; }
+    micula::Want Measure(const Room& room) const override {
+        auto f=room.fonts;
+        stacked=!when.empty() && f->Measure(f->bodyStrong,title)+f->Measure(f->caption,when)+8>room.width-28;
+        return {Axis::Fill(),Axis::Fixed((pace.empty()?40:58)+(stacked?16:0))};
+    }
     void Paint(const Painter& p) override {
-        const float x=rect.left+inset,y=rect.top,r=rect.right-inset;
-        p.Text(title,{x,y+2,r,y+26},p.font->bodyStrong,p.pal->textPrimary);
-        track(p,{x,y+27,r,y+33},fill.value,google);
-        p.Text(amount,{x,y+36,r,y+55},p.font->caption,p.pal->textPrimary);
-        aligned(p,when,{x,y+36,r,y+55},p.font->caption,secondary(p));
-        p.Text(pace,{x,y+55,r,y+74},p.font->caption,secondary(p));
+        const float x=rect.left+14,y=rect.top,r=rect.right-14,bar=y+(stacked?42:26);
+        auto ink=card.ink(p),muted=card.ink(p,true);
+        const float resetY=y+(stacked?20:4);
+        p.Text(title,{x,y+1,r,y+23},p.font->bodyStrong,ink);
+        aligned(p,when,{x,resetY,r,resetY+18},p.font->caption,muted);
+        RectF box{x,bar,r,bar+6};
+        p.FillRound(box,3,Fade(ink,card.active?0.26f:0.11f));
+        if (fill.value>0) {
+            box.right=x+std::max(6.f,(r-x)*fill.value/100);
+            p.FillRound(box,3,card.active?ink:tint(google));
+        }
+        if (marker>=0) {
+            float tick=std::clamp(x+(r-x)*float(marker/100),x+2,r-2);
+            auto bg=card.active?Rgb(0x0058D0):p.pal->textPrimary;
+            p.Fill({tick-2,bar,tick+2,bar+6},Fade(bg,0.36f));
+            p.Fill({tick-0.9f,bar,tick+0.9f,bar+6},card.active && marker<=fill.value?bg:ink);
+        }
+        p.Text(pace,{x,bar+10,r,bar+28},p.font->caption,muted);
     }
-    int AccessibleType() const override { return UIA_TextControlTypeId; }
 };
 }
