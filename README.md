@@ -45,7 +45,8 @@
 | --- | --- |
 | **Codex** | 首次启动自动查找 `CODEX_HOME`，未设置时使用 `~/.codex`。多个账号可分别添加含 `auth.json` 的登录目录。 |
 | **Google Antigravity** | 两端都能读取当前 `agy` 登录。Windows 还支持[独立账号、statusLine 快照和 Context Viewer 账号池](docs/windows.md#google-antigravity)。 |
-| **Claude、GitHub Copilot、Kimi Code、DeepSeek 等** | 在 Windows 选择「更多平台」，在 Linux 选择「添加账号」。[16 个查询入口](docs/services.md)涵盖不同地区和计费方式。 |
+| **Kimi Code Desktop** | Windows 上选择「更多平台 → Kimi Code → [桌面登录](docs/windows.md#kimi-code-desktop)」，无需安装 CLI。 |
+| **Claude、GitHub Copilot、DeepSeek 等** | 在「更多平台」选择服务和地区。[16 个查询入口](docs/services.md)涵盖不同地区和计费方式。 |
 | **CodexBar** | [导入本地 JSON 报告](docs/codexbar.md)，在源文件更新后刷新即可查看新快照。 |
 
 ## 读懂额度面板
@@ -58,7 +59,7 @@
 
 ## 数据与隐私
 
-在线查询会向对应服务发送必要的认证信息。Windows 可将手动输入的密钥保存在系统凭据管理器中，两端都支持从环境变量读取密钥。Codex 的本地用量统计默认开启，在本机扫描会话日志，可在设置里关闭。
+在线查询会向对应服务发送必要的认证信息。Windows 可将手动输入的密钥保存在系统凭据管理器中，Linux 手动输入的密钥只用于当前会话。两端都支持从环境变量读取密钥。Codex 的本地用量统计默认开启，在本机扫描会话日志，可在设置里关闭。
 
 Context Viewer 默认读取本地缓存。只有在 Windows 设置中明确启用主动请求后，手动刷新才会调用插件查询账号池。提交问题时请先遮盖邮箱和账号标识，勿上传登录文件、密钥或原始报告。
 

@@ -99,5 +99,35 @@ int main() {
     // A long account list below a top-edge heading still clears Explorer.
     auto longList=qb::placeRowMenu(work,{1458,60,1756,97},1691,310,1200,96,flyout);
     CHECK(longList.top==99 && longList.bottom==flyout.top-10 && qb::iconCenter(longList).x==1691);
+    // Tall platform menu at the bottom of Settings. The last item aligns
+    // to the highlighted row. Short menus start on that same row.
+    for (int dpi:{96,120,144,168,192}) for (int side:{1,-1}) {
+        auto px=[dpi](int dip){return MulDiv(dip,dpi,96);};
+        RECT area{-px(1280),-px(120),0,px(800)};
+        int x=side>0?-px(990):-px(310);
+        RECT parent{x,px(335),x+px(257),px(713)};
+        RECT row{x,px(645),parent.right,px(677)};
+        auto child=qb::placeSubmenu(area,parent,row,px(211),px(561),px(4),dpi);
+        CHECK(side>0?child.left==parent.right:child.right==parent.left);
+        CHECK(child.bottom==row.bottom+px(4) && child.top==child.bottom-px(561));
+        auto shortMenu=qb::placeSubmenu(area,parent,row,px(211),px(104),px(4),dpi);
+        CHECK(shortMenu.top==row.top-px(4));
+        POINT start=qb::iconCenter(row);
+        for (int step=1;step<=9;step++) {
+            int dx=(side>0?child.left-start.x:start.x-child.right)*step/10;
+            for (LONG y:{child.top,qb::iconCenter(child).y,child.bottom}) {
+                POINT cursor{start.x+side*dx,start.y+(y-start.y)*step/10};
+                CHECK(qb::submenuProgress(start,cursor,child,dpi)==dx);
+            }
+        }
+        CHECK(!qb::submenuProgress(start,{start.x,start.y-px(32)},child,dpi));
+        CHECK(!qb::submenuProgress(start,{start.x-side*px(12),start.y-px(12)},child,dpi));
+        CHECK(!qb::submenuProgress(start,{start.x+side*px(15),start.y+px(32)},child,dpi));
+        CHECK(!qb::submenuProgress(start,{start.x+side*px(15),start.y-px(128)},child,dpi));
+    }
+    auto fromOverflow=qb::placeSubmenu(work,{1270,500,1520,860},{1270,600,1520,632},211,1100,4,96,flyout);
+    CHECK(fromOverflow.left==1520 && fromOverflow.top==6 && fromOverflow.bottom==flyout.top-6);
+    auto central=qb::placeSubmenu({0,0,900,700},{100,120,360,525},{100,310,360,342},210,561,4,96);
+    CHECK(central.left==360 && central.top>=0 && central.bottom<=700 && central.top<310 && central.bottom>342);
     return 0;
 }

@@ -1,5 +1,9 @@
 #pragma once
-#include <micula/micula.h>
+#include <micula/button.h>
+#include <micula/row_layout.h>
+#include <micula/scroll_view.h>
+#include <micula/text.h>
+#include <micula/tip.h>
 #include <d2d1_3.h>
 #include <shlwapi.h>
 #include <wrl/client.h>

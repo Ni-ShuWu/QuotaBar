@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "viewer.h"
+#include "windows_services.h"
 #include <filesystem>
 #include <thread>
 #include <fstream>
@@ -169,6 +170,68 @@ int wmain(int argc,wchar_t** argv) {
         finish();
         std::puts("Node plugin fixture passed");
     }
+    // Isolate the Desktop probes from the user's installation and credentials.
+    namespace kd=qb::kimi_desktop;
+    SetEnvironmentVariableW(L"LOCALAPPDATA",(root/L"Local").c_str());
+    for (auto var:{L"KIMI_CODE_HOME",L"KIMI_CODE_BASE_URL",L"KIMI_CODE_OAUTH_HOST",L"KIMI_OAUTH_HOST"})
+        SetEnvironmentVariableW(var,nullptr);
+    CHECK(kd::home()==(root/L"native"/L".kimi-code").wstring());
+    auto dir=root/L"Kimi 桌面";
+    SetEnvironmentVariableW(L"KIMI_CODE_HOME",dir.c_str());
+    CHECK(kd::home()==dir.wstring());
+    fs::create_directories(dir/L"credentials");
+    fs::create_directories(dir/L"logs");
+    auto kimiConfig=dir/L"config.toml",file=dir/L"credentials"/L"kimi-code.json";
+    std::string region=R"([providers."managed:kimi-code"]
+base_url = "https://api.kimi.com/coding/v1"
+[providers."managed:kimi-code".oauth]
+storage = "file"
+key = "oauth/kimi-code" # Desktop
+)";
+    std::ofstream(kimiConfig)<<region;
+    qb::Str result;
+    CHECK(!kd::installed(kd::home()));
+    std::ofstream(dir/L"logs"/L"kimi-code-desktop.log")<<"fixture";
+    CHECK(kd::installed(kd::home()) && !kd::check(L"kimi",kd::home()));
+    CHECK(kd::load(L"kimi",result) && result.empty());
+    std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"old","expires_at":123})";
+    auto expiry=kd::load(L"kimi",result);
+    CHECK(expiry && std::wstring_view(expiry).find(L"过期")!=std::wstring_view::npos && result.empty());
+    std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"a\r\nb","expires_at":4102444800})";
+    CHECK(kd::load(L"kimi",result) && result.empty());
+    std::ofstream(file)<<"{";
+    CHECK(kd::load(L"kimi",result) && result.empty());
+    std::ofstream(file)<<R"({"token_type":"bearer","access_token":"first","expires_at":4102444800})";
+    CHECK(kd::load(L"kimi-intl",result) && kd::load(L"moonshot",result) && result.empty());
+    CHECK(!kd::load(L"kimi",result) && result==L"first");
+    qb::ServiceSetup setup;
+    setup.init(*qb::serviceFor(L"kimi"),false);
+    CHECK(setup.local && setup.method==qb::AuthMethod::Local && setup.suggestion()==L"Desktop");
+    qb::Profile added;
+    qb::Token empty;
+    CHECK(!setup.prepare(added,L"Desktop",empty) && added.reference==kd::reference);
+    setup.existing.push_back(added.alias);
+    CHECK(setup.prepare(added,L"desktop",empty) && setup.prepare(added,L"bad|alias",empty));
+    setup.init(*qb::serviceFor(L"kimi"),true);
+    CHECK(!setup.local && setup.method==qb::AuthMethod::Key && setup.prepare(added,L"manual",empty));
+    setup.method=qb::AuthMethod::Environment;
+    CHECK(!setup.prepare(added,L"env",empty) && added.reference==L"env");
+    setup.init(*qb::serviceFor(L"claude"),false);
+    CHECK(setup.local && !setup.prepare(added,L"local",empty) && added.reference==L"claude");
+    setup.init(*qb::serviceFor(L"copilot"),false);
+    CHECK(!setup.local && setup.method==qb::AuthMethod::Key);
+    std::ofstream(file)<<R"({"token_type":"Bearer","access_token":"second","expires_at":4102444800000})";
+    auto stamp=fs::last_write_time(file);
+    CHECK(!kd::load(L"kimi",result) && result==L"second" && stamp==fs::last_write_time(file));
+    SetEnvironmentVariableW(L"KIMI_CODE_BASE_URL",L"https://example.org");
+    CHECK(kd::load(L"kimi",result));
+    SetEnvironmentVariableW(L"KIMI_CODE_BASE_URL",nullptr);
+    region.replace(region.find(".com"),4,".ai");
+    std::ofstream(kimiConfig)<<region;
+    CHECK(kd::load(L"kimi",result) && !kd::load(L"kimi-intl",result));
+    region.replace(region.find(".ai"),3,".ai.example.org");
+    std::ofstream(kimiConfig)<<region;
+    CHECK(kd::load(L"kimi-intl",result));
     fs::remove_all(root);
     return ok && qb::queryAgy(red).front().usage.error ? 0 : 3;
 }

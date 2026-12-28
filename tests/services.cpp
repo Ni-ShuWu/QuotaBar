@@ -46,6 +46,32 @@ int main() {
     auto legacy=decodeService("kimi-intl",R"({"usage":{"limit":"100","remaining":"20"},"limits":[
         {"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":200,"used":100}}]})");
     CHECK(legacy.metrics.size()==2 && legacy.metrics[0].remaining==50 && legacy.metrics[1].remaining==20);
+    auto desktop=decodeService("kimi",R"({"usages":{
+        "limit_5h":{"used_ratio":"0","reset_time":"2026-01-01T12:00:00Z"},
+        "limit_month_total":{"used_ratio":0.25,"reset_time":"2026-01-31T00:00:00Z"},
+        "limit_month_code":{"used_ratio":"0.1875","reset_time":"2026-01-31T00:00:00Z"}},
+        "usage":{"limit":"100","remaining":"20","resetTime":"2026-01-08T00:00:00Z"},
+        "limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},
+            "detail":{"limit":100,"used":55,"resetTime":"2026-01-01T11:00:00Z"}}]})");
+    CHECK(desktop.metrics.size()==2 && desktop.metrics[0].remaining==100 && desktop.metrics[0].minutes==300);
+    CHECK(desktop.metrics[1].remaining==75 && desktop.metrics[1].minutes==43200 &&
+          desktop.metrics[1].text.find("Kimi Code 18.75%")!=std::string::npos &&
+          desktop.metrics[1].text.find("其他 6.25%")!=std::string::npos);
+    auto mismatch=decodeService("kimi-intl",R"({"usages":{
+        "limit_month_total":{"used_ratio":0.5,"reset_time":1800000000},
+        "limit_month_code":{"used_ratio":0.1,"reset_time":1801000000}}})");
+    CHECK(mismatch.metrics.size()==1 && mismatch.metrics[0].remaining==50 && mismatch.metrics[0].text.empty());
+    auto invalidShare=decodeService("kimi",R"({"usages":{
+        "limit_month_total":{"used_ratio":0.3},"limit_month_code":{"used_ratio":"broken"}}})");
+    CHECK(invalidShare.metrics.size()==1 && invalidShare.metrics[0].text.empty());
+    auto exhausted=decodeService("kimi",R"({"usages":{"limit_5h":{"used_ratio":0.25},
+        "limit_month_total":{"used_ratio":1,"reset_time":"2099-01-01T00:00:00Z"}}})");
+    CHECK(exhausted.metrics.size()==2 && exhausted.metrics[0].remaining==75 &&
+          exhausted.metrics[0].blocked && exhausted.metrics[0].paceMinutes()==0 &&
+          !exhausted.metrics[0].text.empty() && !exhausted.metrics[1].blocked);
+    auto staleMonth=decodeService("kimi",R"({"usages":{"limit_5h":{"used_ratio":0.25},
+        "limit_month_total":{"used_ratio":1,"reset_time":"2020-01-01T00:00:00Z"}}})");
+    CHECK(staleMonth.metrics.size()==2 && !staleMonth.metrics[0].blocked && staleMonth.metrics[0].paceMinutes()==300);
     auto zai=R"({"success":true,"code":200,"data":{"planName":"Lite","limits":[
         {"type":"TIME_LIMIT","unit":5,"number":1,"percentage":10},
         {"type":"CREDIT_LIMIT","unit":6,"number":1,"percentage":1,"nextResetTime":1767225600000},

@@ -8,6 +8,57 @@ namespace menu_ui {
 // The same paint pass is installed on both levels of the flyout.
 struct ChoicePanel final : MenuPanel {
     Glass glass;
+    int progress=0;
+    float pendingX=0,pendingY=0;
+    POINT screenPoint(float x,float y) const {
+        const auto pt=menu->ScreenBox(this,{x,y,x,y});
+        return {pt.left,pt.top};
+    }
+    void OnPointerMove(float x,float y) override {
+        if (menu->SubShown()) {
+            const int row=menu->RowAt(x,y);
+            // Reuse Micula's dwell timer: opening/closing a branch already
+            // cancels it. Keep moveX/Y at the last point on the opener.
+            if (row!=menu->subRow && menu->armed<0 && menu->moved &&
+                menu->RowAt(menu->moveX,menu->moveY)==menu->subRow) {
+                auto& child=*menu->sub;
+                const int dx=qb::submenuProgress(screenPoint(menu->moveX,menu->moveY),screenPoint(x,y),
+                                                  child.ScreenBox(child.panel),menu->dpi);
+                if (!menu->open.Running()) progress=0;
+                if (dx>0 && dx+MulDiv(2,menu->dpi,96)>=progress) {
+                    pendingX=x;
+                    pendingY=y;
+                    if (dx>progress) {
+                        progress=dx;
+                        menu->open.Start(menu,qb::submenu::dwellMs,[this] {
+                            menu->open.Stop();
+                            if (menu->SubShown() && menu->moved && menu->hovered==this)
+                                MenuPanel::OnPointerMove(pendingX,pendingY);
+                        });
+                    }
+                    return;
+                }
+            }
+            menu->open.Stop();
+            if (row==menu->subRow && menu->hot!=row) {
+                // Returning from the child should not rebuild it or reset its scroll.
+                menu->hot=row;
+                menu->highlightByHover=true;
+                Invalidate();
+            }
+        }
+        MenuPanel::OnPointerMove(x,y);
+    }
+    void OnPress(float x,float y) override {
+        if (menu->SubShown()) {
+            menu->open.Stop();
+            // A press overrides any pending hover. Record the actual press
+            // point so dragging back to the opener is a new move.
+            menu->moved=false;
+            MenuPanel::OnPointerMove(x,y);
+        }
+        MenuPanel::OnPress(x,y);
+    }
     void Paint(const Painter& p) override {
         auto& m=*menu;
         p.Shadow(rect,10,1,Menu::kShadowReach,Menu::kShadowDrop);
@@ -68,24 +119,54 @@ struct ChoicePanel final : MenuPanel {
 struct FlyMenu final : Menu {
     RECT trayIcon{},overflow{},sourceRow{};
     POINT origin{};
-    explicit FlyMenu(bool focus=false,bool nested=false) {
+    FlyMenu* parentMenu;
+    explicit FlyMenu(bool focus=false,FlyMenu* parent=nullptr):parentMenu(parent) {
         activates=focus;
         content->Remove(panel);
         panel=Add(new ChoicePanel());
         panel->menu=this;
         bar=panel->Add(new ScrollBar([this](float to,bool glide){ BarScrolled(to,glide); }));
-        if (!nested) sub=std::make_unique<FlyMenu>(false,true);
+        if (!parent) sub=std::make_unique<FlyMenu>(false,this);
+    }
+    RECT opener() const {
+        const auto& row=rows[subRow];
+        auto box=panel->rect;
+        box.top+=row.top;
+        box.bottom=box.top+row.h;
+        return ScreenBox(panel,box);
+    }
+    void OnTick(float dt) override {
+        float before=scrolled;
+        Menu::OnTick(dt);
+        if (SubShown() && scrolled!=before) {
+            open.Stop();
+            moved=false;
+            const auto& row=rows[subRow];
+            if (row.top+row.h<=kPad || row.top>=kPad+viewH) CloseSub();
+            else sub->OnPlaced();
+        }
     }
     void OnPlaced() override {
         Menu::OnPlaced();
+        RECT parentBox{},trigger{};
+        if (parentMenu) {
+            if (parentMenu->subRow<0 || parentMenu->subRow>=int(parentMenu->rows.size())) return;
+            parentBox=parentMenu->ScreenBox(parentMenu->panel);
+            trigger=parentMenu->opener();
+            origin=qb::iconCenter(parentBox);
+        }
         const bool fromPanel=!IsRectEmpty(&sourceRow);
-        if (!hwnd || !panel || (!fromPanel && IsRectEmpty(&trayIcon))) return;
+        if (!hwnd || !panel || (!parentMenu && !fromPanel && IsRectEmpty(&trayIcon))) return;
         MONITORINFO mi{sizeof mi};
         if (!GetMonitorInfoW(MonitorFromPoint(origin,MONITOR_DEFAULTTONEAREST),&mi)) return;
         // Align the visible menu, not the transparent shadow surrounding
         // the popup HWND. OnPlaced also runs before the first visible frame.
         auto place=[&](RECT body) {
             const int width=body.right-body.left,height=body.bottom-body.top;
+            if (parentMenu) {
+                const int pad=std::lround((kMargin+kPad)*scale())-std::lround(kMargin*scale());
+                return qb::placeSubmenu(mi.rcWork,parentBox,trigger,width,height,pad,dpi,parentMenu->overflow);
+            }
             if (fromPanel) return qb::placeRowMenu(mi.rcWork,sourceRow,origin.x,width,height,dpi,overflow);
             return qb::placeTrayPanel(mi.rcWork,trayIcon,width,height,dpi,mi.rcMonitor,overflow).box;
         };

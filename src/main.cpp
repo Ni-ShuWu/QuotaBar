@@ -1,7 +1,8 @@
-#include <micula/micula.h>
+#include <micula/window.h>
 #include "viewer.h"
 #include "windows_services.h"
 #include "popup_menu.h"
+#include "account_form.h"
 #include "tray_meter.h"
 #include "tray_position.h"
 #include "dashboard.h"
@@ -68,6 +69,10 @@ struct Account {
     }
     qb::Usage bars(bool hideClaude) const {
         qb::Usage bars;
+        for (auto& m:data.metrics) if (m.blocked) {
+            bars.five.remaining=0;
+            return bars;
+        }
         for (auto& m:data.metrics) if (visibleMetric(m,hideClaude) && m.remaining>=0 && m.remaining<=100) {
             if (bars.five.remaining<0) bars.five.remaining=m.remaining;
             else { bars.week.remaining=m.remaining; break; }
@@ -153,6 +158,10 @@ struct Account {
     ~Account() { cancel=true; if (worker.joinable()) worker.join(); if (scanning.joinable()) scanning.join(); }
     const qb::Usage* usage() const { return groups.empty()?nullptr:&groups.front().usage; }
     bool snapshotChanged(ULONGLONG now) {
+        if (profile.reference==qb::kimi_desktop::reference && !worker.joinable() && now>=checkAfter) {
+            checkAfter=now+5000;
+            return observedWrite!=qb::writeTime(qb::kimi_desktop::credentials(qb::kimi_desktop::home()));
+        }
         if (!profile.google() || profile.source==qb::Source::Cli || now<checkAfter || worker.joinable()) return false;
         if (profile.source==qb::Source::Auto && usage() && !usage()->error && !captured) return false;
         checkAfter=now+2000;
@@ -165,6 +174,8 @@ struct Account {
         state=L"正在刷新…";
         done=false;
         pending={};
+        if (!demo && profile.reference==qb::kimi_desktop::reference)
+            observedWrite=qb::writeTime(qb::kimi_desktop::credentials(qb::kimi_desktop::home()));
         if (!demo && profile.google() && profile.source!=qb::Source::Cli)
             observedWrite=qb::writeTime(qb::snapshotPath(qb::snapshotKey(profile)));
         worker=std::thread([this,demo,index,login,passive] {
@@ -212,7 +223,8 @@ struct Account {
         if (profile.extra()) {
             data=std::move(pendingData);
             apiError=std::move(pendingError);
-            captured=data.captured;
+            // Online queries use the last refresh time. Only imports are snapshots.
+            captured=0;
         } else {
             groups=std::move(pending.groups);
             captured=pending.captured;
@@ -260,6 +272,9 @@ struct Panel final : Window {
     UINT taskbar=RegisterWindowMessageW(L"TaskbarCreated");
     NOTIFYICONDATAW icon{};
     QuotaCard* list=nullptr;
+    View* summaryPage=nullptr;
+    ScrollView* editor=nullptr;
+    AccountForm* form=nullptr;
     bool localCosts=true;
     int workdays=0;
     AccountColumn* column=nullptr;
@@ -312,6 +327,11 @@ struct Panel final : Window {
         showCommand=SW_HIDE;
         onInput=[this](UINT m,WPARAM w,LPARAM l) {
             if (m==WM_SETTINGCHANGE && w==SPI_SETWORKAREA && IsWindowVisible(hwnd) && !closing) position();
+            if (editor && editor->visible && m==WM_KEYDOWN && w==VK_RETURN &&
+                (focused==form->name || focused==form->key)) {
+                if (!(l & (1LL<<30))) saveService();
+                return true;
+            }
             if (!choices.Shown()) return false;
             if (m==WM_DPICHANGED || m==WM_DISPLAYCHANGE || m==WM_CLOSE) choices.Close();
             if (choices.TakeInput(m,w,l)) return true;
@@ -325,8 +345,13 @@ struct Panel final : Window {
         stack->padX=menu_ui::edge;
         stack->padY=4;
         stack->gaps=false;
-        SetLayout(stack);
-        switcher=Add(new Switcher());
+        auto pages=new StackLayout();
+        pages->padX=0;
+        pages->gaps=false;
+        SetLayout(pages);
+        summaryPage=Add(new View());
+        summaryPage->SetLayout(stack);
+        switcher=summaryPage->Add(new Switcher());
         auto layout=new RowLayout();
         layout->spec.rowGap=1;
         switcher->SetLayout(layout);
@@ -338,33 +363,43 @@ struct Panel final : Window {
             }));
             tabs[i]->slot=order[i];
         }
-        Add(new menu_ui::Divider());
-        heading=Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(); }));
-        Add(new menu_ui::Divider());
-        list=Add(new QuotaCard());
+        summaryPage->Add(new menu_ui::Divider());
+        heading=summaryPage->Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(); }));
+        summaryPage->Add(new menu_ui::Divider());
+        list=summaryPage->Add(new QuotaCard());
         column=new AccountColumn();
         column->padX=0;
         column->padY=7;
         column->gaps=false;
         list->content->SetLayout(column);
-        Add(new menu_ui::Divider());
-        quickAgy=Add(new menu_ui::Item(L"使用当前 Antigravity 登录…",Symbol::Key,[this]{ menu(Mode::CurrentAgy); }));
-        addButton=Add(new PopupItem(L"添加账号…",Symbol::Key,[this](MenuSource source){ menu(Mode::Add,source); }));
-        dashboard=Add(new menu_ui::Item(L"用量仪表盘",Symbol::Chart,[this]{
+        summaryPage->Add(new menu_ui::Divider());
+        quickAgy=summaryPage->Add(new menu_ui::Item(L"使用当前 Antigravity 登录…",Symbol::Key,[this]{ menu(Mode::CurrentAgy); }));
+        addButton=summaryPage->Add(new PopupItem(L"添加账号…",Symbol::Key,[this](MenuSource source){ menu(Mode::Add,source); }));
+        dashboard=summaryPage->Add(new menu_ui::Item(L"用量仪表盘",Symbol::Chart,[this]{
             if (service==3 && selected[3]) {
                 if (auto spec=qb::serviceFor(selected[3]->profile.provider)) openLink(qb::utf16(spec->dashboard).c_str());
                 return;
             }
             openLink(L"https://chatgpt.com/settings/usage?tab=overview");
         }));
-        statusPage=Add(new menu_ui::Item(L"服务状态",Symbol::Pulse,[this]{
+        statusPage=summaryPage->Add(new menu_ui::Item(L"服务状态",Symbol::Pulse,[this]{
             openLink(service==0?L"https://status.openai.com/":
                 L"https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history");
         }));
-        Add(new menu_ui::Divider());
-        settingsButton=Add(new PopupItem(L"设置…",Symbol::None,[this](MenuSource source){ menu(Mode::Settings,source); }));
-        Add(new menu_ui::Item(L"关于 QuotaBar",Symbol::None,[this]{ menu(Mode::About); }));
-        Add(new menu_ui::Item(L"退出",Symbol::None,[this]{ quit(); }));
+        summaryPage->Add(new menu_ui::Divider());
+        settingsButton=summaryPage->Add(new PopupItem(L"设置…",Symbol::None,[this](MenuSource source){ menu(Mode::Settings,source); }));
+        summaryPage->Add(new menu_ui::Item(L"关于 QuotaBar",Symbol::None,[this]{ menu(Mode::About); }));
+        summaryPage->Add(new menu_ui::Item(L"退出",Symbol::None,[this]{ quit(); }));
+        editor=Add(new ScrollView());
+        editor->visible=false;
+        auto fields=new StackLayout();
+        fields->padX=16;
+        fields->padY=4;
+        editor->content->SetLayout(fields);
+        form=editor->Add(new AccountForm());
+        form->resize=[this] { position(); Invalidate(); };
+        form->back=[this] { closeEditor(); };
+        form->save=[this] { saveService(); };
         if (demo) {
             append({L"Personal",L""}); append({L"Work",L""});
             append({L"Personal",L"demo"}); append({L"Work",L"demo"});
@@ -502,7 +537,7 @@ struct Panel final : Window {
                         if (overview) line(title+L"   ·   "+percent(used?100-metric.remaining:metric.remaining));
                         else {
                             auto meter=list->Add(new menu_ui::Meter(*list,shortName(title,191),{metric.remaining,metric.reset},
-                                metric.minutes,false,used,clockTime,workdays));
+                                metric.paceMinutes(),false,used,clockTime,workdays));
                             meter->key={metric.label+std::to_string(idx++),metric.minutes==10080};
                             auto old=previous.find(meter->key);
                             if (old!=previous.end()) {meter->fill=old->second;meter->fill.To(float(meter->value));}
@@ -570,12 +605,42 @@ struct Panel final : Window {
     }
     void save() { persist(); updateTray(); }
     void addService(const qb::ServiceSpec& spec) {
-        qb::ServiceDialog dialog{spec};
-        for (auto& a:accounts) if (a->profile.provider==qb::utf16(spec.id))
-            dialog.existing.push_back(a->profile.alias);
-        if (!dialog.open(hwnd)) return;
-        if (!persist(&dialog.profile)) return qb::forgetKey(dialog.profile);
-        append(std::move(dialog.profile));
+        qb::ServiceSetup setup;
+        bool hasDesktop=false;
+        for (auto& a:accounts) if (a->profile.provider==qb::utf16(spec.id)) {
+            setup.existing.push_back(a->profile.alias);
+            if (a->profile.reference==qb::kimi_desktop::reference) hasDesktop=true;
+        }
+        setup.init(spec,hasDesktop);
+        SetFocusTo(nullptr);
+        form->begin(std::move(setup));
+        summaryPage->visible=false;
+        editor->visible=true;
+        editor->ScrollTo(0,false);
+        if (Animations()) { page.Set(.25f); page.To(1); }
+        editor->opacity=page.value;
+        editor->InvalidateLayout();
+        position();
+        Invalidate();
+    }
+    void closeEditor() {
+        SetFocusTo(nullptr);
+        form->key->reset();
+        editor->visible=false;
+        summaryPage->visible=true;
+        editor->InvalidateLayout();
+        if (Animations()) { page.Set(.25f); page.To(1); }
+        position();
+        Invalidate();
+    }
+    void saveService() {
+        if (demo || !editor->visible) return;
+        qb::Profile profile;
+        if (auto error=form->setup.prepare(profile,form->name->text,form->key->key))
+            return form->message(error);
+        if (!persist(&profile)) return qb::forgetKey(profile);
+        closeEditor();
+        append(std::move(profile));
         selected[3]=accounts.back().get();
         selected[3]->start(false,int(accounts.size()-1));
         select(3);
@@ -868,9 +933,9 @@ struct Panel final : Window {
         // Measure the complete column once, then let it scroll within the cap.
         Room room{&fonts,&content->layout->spec,width*96.f/scale,0};
         column->gutter=0;
-        list->shrink=true;
+        list->shrink=editor->shrink=true;
         float requested=content->Measure(room).h.size;
-        list->shrink=false;
+        list->shrink=editor->shrink=false;
         const int natural=int(std::ceil(requested*scale/96.f));
         auto placement=qb::placeTrayPanel(work,anchor,width,std::min(px(710),natural),scale,mi.rcMonitor,overflow);
         targetBox=placement.box;
@@ -906,7 +971,8 @@ struct Panel final : Window {
     void OnTick(float dt) override {
         if (page.Moving()) {
             page.Step(dt,0.145f);
-            list->opacity=heading->opacity=page.value;
+            if (editor->visible) editor->opacity=page.value;
+            else list->opacity=heading->opacity=page.value;
         }
         if (reveal.Moving() || panelHeight.Moving()) {
             reveal.Step(dt,closing?0.095f:0.165f,closing?motion::InOut:motion::Decel);
@@ -920,6 +986,7 @@ struct Panel final : Window {
     }
     void hideNow() {
         closing=true;
+        if (editor->visible) form->key->reset();
         ShowWindow(hwnd,SW_HIDE);
         reveal.Set(0);
         closing=false;
@@ -937,6 +1004,7 @@ struct Panel final : Window {
         if (!wasVisible) {
             reveal.Set(0);
             page.Set(1);
+            editor->opacity=1;
             list->opacity=heading->opacity=1;
             switcher->select(order[service],false);
             for (auto m:meters) m->animateFrom(0);
@@ -1028,7 +1096,8 @@ struct Panel final : Window {
         m.Separator();
         int index=0;
         for (const auto& spec:qb::services) {
-            m.Item(qb::utf16(spec.name),{},L"API",[this,index]{command(32,index);});
+            auto method=qb::kimi_desktop::provider(qb::utf16(spec.id))?L"Desktop / API":L"API";
+            m.Item(qb::utf16(spec.name),{},method,[this,index]{command(32,index);});
             ++index;
         }
     }
@@ -1113,7 +1182,7 @@ struct Panel final : Window {
         if (mode==Mode::Add && service==0 && !demo) return command(4,1);
         if (mode==Mode::About || mode==Mode::CurrentAgy || (mode==Mode::Add && demo)) {
             menuOpen=true;
-            if (mode==Mode::About) warn(L"QuotaBar 0.5.5  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，服务图标采用其 MIT 许可资源。");
+            if (mode==Mode::About) warn(L"QuotaBar 0.5.8  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，服务图标采用其 MIT 许可资源。");
             else if (demo) warn(L"演示模式仅显示模拟账号。正常启动 QuotaBar 即可添加账号。");
             else manage(false,4);
             menuOpen=false;
@@ -1218,14 +1287,15 @@ struct Panel final : Window {
         menuOpen=false;
     }
     void quit() { quitting=true; Close(); }
-    void OnCancel() override { Close(); }
+    void OnCancel() override { if (editor->visible) closeEditor(); else Close(); }
+    void OnDefaultAction() override { if (editor->visible) saveService(); }
     void OnClosed() override {
         choices.Shut(); trayChoices.Shut();
         Shell_NotifyIconW(NIM_DELETE,&icon);
         if (dynamicIcon) DestroyIcon(dynamicIcon);
     }
     bool OnAppMessage(UINT m,WPARAM w,LPARAM l) override {
-        if (m==WM_KEYDOWN && (w==VK_LEFT || w==VK_RIGHT)) {
+        if (!editor->visible && m==WM_KEYDOWN && (w==VK_LEFT || w==VK_RIGHT)) {
             select(order[(order[service]+(w==VK_RIGHT?1:3))%4]);
             return true;
         }

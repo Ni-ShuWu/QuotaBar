@@ -174,13 +174,20 @@ inline void kimi(ServiceData& out,Json root) {
             break;
         }
     }
+    // Once the API supplies ratio windows, legacy usage alone does not
+    // imply a weekly allowance. Counts may only refine a matching window.
+    auto pools=get(root,"usages");
+    auto ratioOf=[&](const char* key){ return count(get(pools,key),"used_ratio"); };
+    bool modern=ratioOf("limit_5h")>=0 || ratioOf("limit_7d")>=0 || ratioOf("limit_month_total")>=0;
     auto window=[&](const char* key,int mins,Json detail) {
-        auto pool=get(get(root,"usages"),key);
+        auto pool=get(pools,key);
         auto ratio=count(pool,"used_ratio");
+        if (modern && ratio<0) return;
         auto reset=timeAt(pool,"reset_time");
         auto total=count(detail,"limit"), used=count(detail,"used"), left=count(detail,"remaining");
-        if (used<0 && left>=0) used=total-left;
-        if (total>0 && used>=0) {
+        if (used<0 && left>=0 && left<=total) used=total-left;
+        if (total>0 && used>=0 && used<=total && total<=9007199254740991.0 &&
+            std::floor(total)==total && std::floor(used)==used) {
             auto date=timeAt(detail,"resetTime");
             if (!date) date=timeAt(detail,"reset_time");
             if (!date) date=timeAt(detail,"resetAt");
@@ -196,6 +203,23 @@ inline void kimi(ServiceData& out,Json root) {
     window("limit_5h",300,session);
     window("limit_7d",10080,get(root,"usage"));
     window("limit_month_total",43200,nullptr);
+    if (out.metrics.empty() || out.metrics.back().minutes!=43200) return;
+    auto& monthly=out.metrics.back();
+    monthly.label="月度总额度";
+    if (monthly.remaining==0 && monthly.reset>out.captured) {
+        for (auto& item:out.metrics) if (item.minutes<monthly.minutes && item.remaining>0) {
+            item.blocked=true;
+            item.text="月度总额度已用尽，当前窗口暂不可用";
+        }
+    }
+    // Code is part of the same monthly pool, not a separate spending limit.
+    auto total=ratioOf("limit_month_total"), code=ratioOf("limit_month_code");
+    auto codeReset=timeAt(get(pools,"limit_month_code"),"reset_time");
+    if (code<0 || code>total || total>1 ||
+        (codeReset && monthly.reset && std::abs(codeReset-monthly.reset)>2)) return;
+    char text[96];
+    std::snprintf(text,sizeof text,"本月已用  ·  Kimi Code %.2f%%  ·  其他 %.2f%%",code*100,(total-code)*100);
+    monthly.text=text;
 }
 inline void zai(ServiceData& out,Json root) {
     if (!yyjson_is_true(get(root,"success")) || count(root,"code")!=200) return;

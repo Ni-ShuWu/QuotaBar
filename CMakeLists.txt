@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(QuotaBar VERSION 0.5.5 LANGUAGES C CXX)
+project(QuotaBar VERSION 0.5.8 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
@@ -41,7 +41,8 @@ if(WIN32)
   target_link_libraries(QuotaBar PRIVATE parser shlwapi winhttp d2d1 d3d11 dcomp dwmapi dwrite dxgi comctl32
     gdi32 imm32 ole32 oleaut32 shell32 windowscodecs uuid advapi32)
   if(MSVC)
-    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Gy;/Gw;/GL>")
+    # The tray UI uses no RTTI. Keep the single-file build below 1 MB.
+    target_compile_options(QuotaBar PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/O1;/Gy;/Gw;/GL;/GR->")
     # Use Windows 10/11's inbox UCRT. Keep the C++ and compiler runtimes
     # linked into the executable so no Visual C++ redist is needed.
     target_link_options(QuotaBar PRIVATE /LTCG /OPT:REF /OPT:ICF /INCREMENTAL:NO

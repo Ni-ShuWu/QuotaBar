@@ -19,14 +19,20 @@ using Done=std::function<void(Rows)>;
 inline constexpr int bodyLimit=1024*1024;
 
 struct Source {
-    QString key,path;
-    bool operator==(const Source&) const=default;
+    QString key,path,alias;
+    bool operator==(const Source& other) const {
+        return key==other.key && path==other.path && (path!="session" || alias==other.alias);
+    }
     QString title() const {
         if (key=="report") return "CodexBar · "+QFileInfo(path).fileName();
         if (key=="codex") return path.isEmpty()?"Codex":"Codex · "+QDir(path).dirName();
         if (key=="antigravity") return "Antigravity";
-        if (key=="claude" && path=="local") return "Claude Code · 当前登录";
-        if (auto s=spec()) return QString::fromUtf8(s->name);
+        if (auto s=spec()) {
+            auto label=QString::fromUtf8(s->name);
+            if (!alias.isEmpty()) return label+" · "+alias;
+            if (key=="claude" && path=="local") return "Claude Code · 当前登录";
+            return label;
+        }
         return key;
     }
     const qb::ServiceSpec* spec() const {
@@ -130,7 +136,7 @@ inline void request(QNetworkAccessManager& api,QNetworkRequest req,int timeout,
     });
 }
 
-inline void fetchHttp(QNetworkAccessManager& api,const Source& source,Done done,
+inline void fetchHttp(QNetworkAccessManager& api,const Source& source,const QByteArray& sessionKey,Done done,
                       const std::function<void(QByteArray)>& identify) {
     auto spec=source.spec();
     QNetworkRequest req;
@@ -142,7 +148,8 @@ inline void fetchHttp(QNetworkAccessManager& api,const Source& source,Done done,
         identify(id.isEmpty()?QByteArray{}:QCryptographicHash::hash(id,QCryptographicHash::Sha256).toHex());
     } else if (spec) {
         bool local=source.key=="claude" && source.path=="local";
-        auto value=local?claudeCodeToken(qEnvironmentVariable("CLAUDE_CONFIG_DIR")):qgetenv(spec->env);
+        auto value=local?claudeCodeToken(qEnvironmentVariable("CLAUDE_CONFIG_DIR")):
+                   source.path=="session"?sessionKey:qgetenv(spec->env);
         if (local && !qb::headerSafe(view(value)))
             return done(failed(source,"未找到有效的 Claude Code 登录，请登录后刷新"));
         if (!qb::headerSafe(view(value)))

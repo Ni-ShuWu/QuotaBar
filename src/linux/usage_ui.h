@@ -1,6 +1,8 @@
 #pragma once
 #include "cost.h"
 #include "pace.h"
+#include "service_data.h"
+#include <optional>
 #include <QtCore/QDateTime>
 #include <QtCore/QLocale>
 #include <QtGui/QMouseEvent>
@@ -16,6 +18,23 @@ namespace linux_ui {
 inline QString pct(double n) {
     return QString::number(n,'f',std::round(n)==n?0:1)+"%";
 }
+struct OverviewLines {
+    QStringList lines;
+    std::optional<QString> lastGroup;
+    void add(const qb::Metric& m,bool used) {
+        auto line=QString::fromStdString(m.label);
+        auto period=line.section(" · ",-1);
+        auto group=line.section(" · ",0,-2);
+        bool window=period=="5 小时" || period=="每周";
+        auto entry=window?(period=="每周"?QString("7d"):QString("5h")):line;
+        if (m.remaining>=0 && m.remaining<=100) entry+="  "+pct(used?100-m.remaining:m.remaining);
+        if (!m.text.empty()) entry+="  "+QString::fromStdString(m.text);
+        if (window && lastGroup==group) lines.last()+="     "+entry;
+        else lines.append(window && !group.isEmpty()?group+"   ·   "+entry:entry);
+        if (window) lastGroup=group;
+        else lastGroup.reset();
+    }
+};
 inline QString duration(int64_t seconds) {
     auto d=seconds/86400,h=seconds/3600%24,m=seconds/60%60;
     if (d) return QString("%1 天 %2 小时").arg(d).arg(h);
@@ -43,7 +62,7 @@ class PaceMeter final:public QProgressBar {
         p.setPen(Qt::NoPen);
         p.setBrush(selected?QColor(255,255,255,66):QColor(130,135,160,74));
         p.drawRoundedRect(QRectF(rect()),3,3);
-        p.setBrush(selected?Qt::white:QColor("#43ae9d"));
+        p.setBrush(selected?Qt::white:QColor("#49a3b0"));
         if (value()>0) p.drawRoundedRect(QRectF(0,0,width()*double(value())/maximum(),height()),3,3);
         if (marker>=0 && marker<=100) {
             int x=std::clamp(qRound(width()*marker/100),1,std::max(1,width()-1));
@@ -92,19 +111,20 @@ class DailyPlot final:public QWidget {
         for (auto& d:days) peak=std::max(peak,d.usd);
         auto top=peak<1?QString::number(peak,'f',2):QString::number(std::ceil(peak),'f',0);
         p.drawText(0,0,width(),18,Qt::AlignRight|Qt::AlignVCenter,"$"+top);
-        auto date=[](auto& d){return QString::fromStdString(d.date).mid(5).replace('-','/');};
-        p.drawText(0,height()-17,width(),17,Qt::AlignLeft|Qt::AlignVCenter,date(days.front()));
-        p.drawText(0,height()-17,width(),17,Qt::AlignRight|Qt::AlignVCenter,date(days.back()));
+        p.drawText(0,0,width(),18,Qt::AlignLeft|Qt::AlignVCenter,"近 30 天费用");
+        p.drawText(0,height()-17,width(),17,Qt::AlignLeft|Qt::AlignVCenter,"30 天前");
+        p.drawText(0,height()-17,width(),17,Qt::AlignRight|Qt::AlignVCenter,"今天");
         color.setAlpha(62);
         int bottom=height()-20;
         p.fillRect(0,bottom,width(),1,color);
         p.fillRect(0,21,width(),1,color);
+        p.fillRect(0,(bottom+21)/2,width(),1,color);
         p.setPen(Qt::NoPen);
         double step=double(width())/days.size();
         for (int i=0;i<int(days.size());++i) {
             auto& d=days[i];
             double h=peak>0 && d.usd>0?std::max(2.,(bottom-21)*d.usd/peak):0;
-            QColor bar=selected?Qt::white:QColor("#3579dc");
+            QColor bar=selected?Qt::white:QColor("#49a3b0");
             bar.setAlpha(focus==i?255:focus<0?210:118);
             p.setBrush(bar);
             p.drawRoundedRect(QRectF(i*step+1,bottom-h,std::max(1.,step-2),h),1.5,1.5);
@@ -115,7 +135,7 @@ public:
         setObjectName("dailyCost");
         setAccessibleName("近 30 天每日预估费用（美元）");
         setMouseTracking(true);
-        setFixedHeight(108);
+        setFixedHeight(99);
     }
 };
 
@@ -149,7 +169,7 @@ public:
         box->setSpacing(6);
         select(false);
     }
-    void addMetric(const qb::Metric& m,bool used,int workdays,const qb::PaceHistory* history,int64_t now) {
+    void addMetric(const qb::Metric& m,bool used,int workdays,const qb::PaceHistory* history,int64_t now,bool clockTime) {
         if (box->count()) box->addSpacing(5);
         bool valid=m.remaining>=0 && m.remaining<=100;
         double value=used?100-m.remaining:m.remaining;
@@ -158,14 +178,16 @@ public:
         auto line=new QHBoxLayout;
         line->addWidget(text(title,"title"),1);
         if (m.reset>0) {
-            auto reset=text(m.reset>now?duration(m.reset-now)+"后重置":"重置时间已过");
+            auto date=QDateTime::fromSecsSinceEpoch(m.reset);
+            auto relative=m.reset>now?duration(m.reset-now)+"后重置":"重置时间已过";
+            auto reset=text(clockTime?date.toString("MM/dd HH:mm 重置"):relative);
             reset->setWordWrap(false);
-            reset->setToolTip(QDateTime::fromSecsSinceEpoch(m.reset).toString("yyyy-MM-dd HH:mm"));
+            reset->setToolTip(clockTime?relative:date.toString("yyyy-MM-dd HH:mm"));
             line->addWidget(reset);
         }
         box->addLayout(line);
         if (valid) {
-            auto pace=qb::pace({m.remaining,m.reset},m.minutes,now,workdays,history);
+            auto pace=qb::pace({m.remaining,m.reset},m.paceMinutes(),now,workdays,history);
             double marker=pace?(used?pace->expectedUsed:100-pace->expectedUsed):-1;
             box->addWidget(new PaceMeter(value,marker,title));
             if (pace) {

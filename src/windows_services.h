@@ -1,5 +1,6 @@
 #pragma once
 #include "statusline.h"
+#include "kimi_desktop.h"
 #include "services.h"
 #include "codexbar.h"
 #include <wincred.h>
@@ -81,7 +82,12 @@ inline ServiceData apiUsage(const Profile& p,Str& error) {
     Secret auth;
     {
         Token token;
-        if (!token.load(p,*spec)) {
+        if (p.reference==kimi_desktop::reference) {
+            if (auto reason=kimi_desktop::load(p.provider,token.value)) {
+                error=reason;
+                return {};
+            }
+        } else if (!token.load(p,*spec)) {
             if (p.reference==L"env") error=L"请设置 "+utf16(spec->env)+L" 后重新启动 QuotaBar";
             else if (p.reference==L"claude") error=L"未找到有效的 Claude Code 登录，请登录后刷新";
             else error=L"无法读取 Windows 凭据，请重新添加该账号";
@@ -100,62 +106,53 @@ inline ServiceData apiUsage(const Profile& p,Str& error) {
     }
     return decodeService(spec->id,body);
 }
-struct ServiceDialog {
-    const ServiceSpec& spec;
-    Profile profile;
+enum class AuthMethod { Local, Key, Environment };
+struct ServiceSetup {
+    const ServiceSpec* spec=nullptr;
+    Str provider;
     std::vector<Str> existing;
-    static INT_PTR CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
-        auto d=reinterpret_cast<ServiceDialog*>(GetWindowLongPtrW(w,DWLP_USER));
-        if (msg==WM_INITDIALOG) {
-            d=reinterpret_cast<ServiceDialog*>(lp);
-            SetWindowLongPtrW(w,DWLP_USER,lp);
-            d->profile.provider=utf16(d->spec.id);
-            d->profile.display=utf16(d->spec.name);
-            SetWindowTextW(w,(L"添加 "+d->profile.display+L" 账号").c_str());
-            SetDlgItemTextW(w,201,(d->existing.empty()?Str(L"默认"):L"账号 "+std::to_wstring(d->existing.size()+1)).c_str());
-            SendDlgItemMessageW(w,201,EM_SETLIMITTEXT,36,0);
-            SendDlgItemMessageW(w,203,EM_SETLIMITTEXT,CRED_MAX_CREDENTIAL_BLOB_SIZE/sizeof(wchar_t),0);
-            auto option=[&](const Str& s){ SendDlgItemMessageW(w,202,CB_ADDSTRING,0,(LPARAM)s.c_str()); };
-            option(L"输入密钥或令牌");
-            option(L"读取环境变量");
-            if (d->profile.provider==L"claude") option(L"使用 Claude Code 本机登录");
-            SendDlgItemMessageW(w,202,CB_SETCURSEL,d->profile.provider==L"claude"?2:0,0);
-            SetDlgItemTextW(w,205,(L"仅向 https://"+utf16(d->spec.host)+L" 查询额度").c_str());
-        } else if (!d || msg!=WM_COMMAND) return FALSE;
-        int mode=int(SendDlgItemMessageW(w,202,CB_GETCURSEL,0,0));
-        if (msg==WM_INITDIALOG || LOWORD(wp)==202) {
-            EnableWindow(GetDlgItem(w,203),mode==0);
-            Str hint=mode==1?L"从 "+utf16(d->spec.env)+L" 读取，修改后需重启应用。":
-                mode==2?Str(L"只读 Claude Code 登录文件，不刷新或写回令牌。"):
-                Str(L"保存在 Windows 凭据管理器。移除此账号时一并删除。");
-            SetDlgItemTextW(w,204,hint.c_str());
-            return TRUE;
-        }
-        if (LOWORD(wp)==IDCANCEL) { EndDialog(w,0); return TRUE; }
-        if (LOWORD(wp)!=IDOK) return FALSE;
-        auto warn=[&](const wchar_t* s){MessageBoxW(w,s,L"QuotaBar",MB_ICONINFORMATION);return TRUE;};
-        wchar_t name[40]{};
-        GetDlgItemTextW(w,201,name,40);
-        auto& p=d->profile;
-        p.alias=name;
-        if (p.alias.find_first_not_of(L" \t")==Str::npos || p.alias.find_first_of(L"|\r\n")!=Str::npos)
-            return warn(L"请输入有效的账号名称");
-        for (auto& s:d->existing) if (!_wcsicmp(s.c_str(),name)) return warn(L"此平台已有同名账号，请更换名称");
-        if (!mode) {
-            Token token;
-            token.value.resize(CRED_MAX_CREDENTIAL_BLOB_SIZE/sizeof(wchar_t)+1);
-            int size=GetDlgItemTextW(w,203,token.value.data(),int(token.value.size()));
-            token.value.resize(size);
-            if (!token.valid()) return warn(L"请输入有效的密钥或令牌，不含空格和 Bearer 前缀。");
-            if (!storeKey(p,token.value)) return warn(L"无法写入 Windows 凭据管理器。");
-        } else p.reference=mode==1?L"env":L"claude";
-        EndDialog(w,1);
-        return TRUE;
+    bool local=false;
+    AuthMethod method=AuthMethod::Key;
+    bool kimi() const { return kimi_desktop::provider(provider); }
+    bool taken(const Str& name) const {
+        return std::any_of(existing.begin(),existing.end(),[&](const Str& x){return !_wcsicmp(x.c_str(),name.c_str());});
     }
-    bool open(HWND owner) {
-        auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(200),owner,proc,(LPARAM)this);
-        if (result==-1) MessageBoxW(owner,L"无法打开账号设置。",L"QuotaBar",MB_ICONERROR);
-        return result==1;
+    Str suggestion() const {
+        if (method==AuthMethod::Local && kimi() && !taken(L"Desktop")) return L"Desktop";
+        if (existing.empty()) return L"默认";
+        size_t i=existing.size()+1;
+        while (taken(L"账号 "+std::to_wstring(i))) ++i;
+        return L"账号 "+std::to_wstring(i);
+    }
+    void init(const ServiceSpec& service,bool hasDesktop) {
+        spec=&service;
+        provider=utf16(service.id);
+        local=provider==L"claude" || (kimi() && !hasDesktop);
+        bool preferLocal=provider==L"claude";
+        if (local && kimi()) {
+            auto dir=kimi_desktop::home();
+            preferLocal=!kimi_desktop::check(provider,dir) && fileExists(kimi_desktop::credentials(dir));
+        }
+        method=preferLocal?AuthMethod::Local:AuthMethod::Key;
+    }
+    const wchar_t* prepare(Profile& p,const Str& name,const Token& key) const {
+        if (name.size()>36 || name.find_first_not_of(L" \t")==Str::npos || name.find_first_of(L"|\r\n")!=Str::npos)
+            return L"请输入有效的账号名称";
+        if (taken(name)) return L"此平台已有同名账号，请更换名称";
+        p.provider=provider;
+        p.display=utf16(spec->name);
+        p.alias=name;
+        if (method==AuthMethod::Key) {
+            if (!key.valid() || key.value.size()>CRED_MAX_CREDENTIAL_BLOB_SIZE/sizeof(wchar_t))
+                return L"请输入密钥或令牌，不含空格和 Bearer 前缀";
+            if (!storeKey(p,key.value)) return L"无法写入 Windows 凭据管理器";
+        } else if (method==AuthMethod::Environment) p.reference=L"env";
+        else if (!local) return L"请选择可用的授权方式";
+        else if (kimi()) {
+            if (auto error=kimi_desktop::check(provider,kimi_desktop::home())) return error;
+            p.reference=kimi_desktop::reference;
+        } else p.reference=L"claude";
+        return nullptr;
     }
 };
 struct ImportReader {

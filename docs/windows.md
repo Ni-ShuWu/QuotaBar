@@ -97,6 +97,16 @@ Windows 顶栏第三项会变为选中的平台，再点一次可以切换平台
 
 [连接 CodexBar 报告](codexbar.md) 可显示上游其他平台的快照。Windows 会检查本地文件更新，Linux 刷新时重读。报告需要单独导出，断开连接会保留源文件。
 
+### Kimi Code Desktop
+
+1. 在 Kimi Code Desktop 登录。无需安装 CLI 或复制密钥。
+2. 在「更多平台」选择「Kimi Code」。如果第三个标签已显示其他平台，点开该标签，再点一次并选择「添加平台…」。使用 `api.kimi.ai` 的账号请选择「Kimi Code (.ai)」。
+3. 检测到匹配的本机登录后，托盘面板会预选「桌面登录」。确认名称后点击「添加账号」。每个地区可以跟随一个桌面登录，也可用密钥分别添加其他账号。
+
+QuotaBar 根据桌面端的安装位置或日志文件确认客户端，检查 `%USERPROFILE%\.kimi-code\config.toml` 中的官方托管服务配置。设置了 `KIMI_CODE_HOME` 时使用该本地目录。仅支持文件存储的登录方式。每次查询从 `credentials\kimi-code.json` 读取有效访问令牌，只向匹配地区的官方接口查询额度。QuotaBar 不保存令牌，不使用刷新令牌，不改写桌面端文件。
+
+切换账号或续期后，QuotaBar 每 5 秒检查一次登录文件的修改时间，发现变化就重新查询。若提示登录过期，打开 Desktop 等待续期，必要时在 Desktop 重新登录。移除监控不会退出 Desktop。
+
 ## 从源码构建
 
 安装 VS 2022 C++ 桌面开发工具、Windows SDK 和 CMake 3.24+。首次配置会下载校验过 SHA-256 的 Micula 和 yyjson 源码。依赖版本见 [CMakeLists.txt](../CMakeLists.txt)，[第三方声明](../NOTICE.txt) 随程序嵌入资源 101。

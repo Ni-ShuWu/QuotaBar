@@ -1,6 +1,6 @@
 # 在线查询额度和余额
 
-在「添加账号」中选择服务和地区。Windows 可以直接输入密钥或令牌，由 Windows 凭据管理器保存，也可以选择从环境变量读取。Linux 版使用环境变量。请只填写凭证本身，不带 `Bearer ` 或 `token ` 前缀。环境变量需要在启动 QuotaBar 的会话中设置，修改后请重新启动应用。
+在「更多平台」中选择服务和地区。Windows 可以直接输入密钥或令牌，由 Windows 凭据管理器保存，也可以选择从环境变量读取。Linux 版支持环境变量，也可以临时输入密钥，该账号只保留到退出程序为止。请只填写凭证本身，不带 `Bearer ` 或 `token ` 前缀。环境变量需要在启动 QuotaBar 的会话中设置，修改后请重新启动应用。
 
 每个来源使用一个固定 HTTPS 地址发起 GET 查询。不同地区的地址和默认环境变量分开配置，查询失败不会换到另一个地区尝试。以下地址和字段参考 [CodexBar 的服务实现](https://github.com/steipete/CodexBar/tree/main/Sources/CodexBarCore/Providers)。表里的变量名由 QuotaBar 使用。
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [Claude](https://github.com/steipete/CodexBar/blob/main/docs/claude.md) | `CLAUDE_CODE_OAUTH_TOKEN` | 5 小时、每周、分模型每周、Routines、额外用量 |
 | [GitHub Copilot](https://github.com/steipete/CodexBar/blob/main/docs/copilot.md) | `COPILOT_GITHUB_TOKEN` | 高级请求、对话和补全的剩余比例或不限量 |
-| [Kimi Code](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md) | `KIMI_CODE_API_KEY` | `api.kimi.com` 的 5 小时、每周和每月额度 |
+| [Kimi Code](https://github.com/steipete/CodexBar/blob/main/docs/kimi.md) | `KIMI_CODE_API_KEY` | `api.kimi.com` 实际返回的 5 小时、每周和月度总额度，以及月度用量明细 |
 | Kimi Code (.ai) | `KIMI_CODE_INTL_API_KEY` | `api.kimi.ai` 的相同套餐窗口 |
 | [Z.ai](https://github.com/steipete/CodexBar/blob/main/docs/zai.md) | `Z_AI_API_KEY` | 国际个人 Coding Plan 和 MCP |
 | 智谱 BigModel | `BIGMODEL_API_KEY` | 国内个人 Coding Plan 和 MCP |
@@ -27,7 +27,9 @@
 
 - Claude 也可选择 Claude Code 本机登录。读取 `CLAUDE_CONFIG_DIR` 或默认用户目录 `~/.claude` 下的 `.credentials.json` 中的 `claudeAiOauth.accessToken`，不写回文件。令牌需要 `user:profile` 权限。普通 Anthropic API Key 和仅支持推理的令牌无法查询订阅额度。令牌过期后请在 Claude Code 重新登录。
 - Copilot 需要获准访问 `api.github.com/copilot_internal/user` 的 GitHub OAuth 令牌。该内部接口可能变化，目前仅支持 GitHub 公共站点。
-- MiniMax 需要有查询套餐权限的 Coding Plan 密钥。Kimi Code 套餐和 Moonshot 开放平台余额也分别使用各自平台的密钥。
+- Kimi Code 支持套餐密钥，Windows 还可直接[跟随 Desktop 当前登录](windows.md#kimi-code-desktop)。查询 Moonshot 开放平台余额需要单独的开放平台密钥。
+- Kimi Code 的[新版额度字段](https://github.com/MoonshotAI/kimi-code/blob/main/packages/account/src/managed-usage.ts)决定显示哪些周期。服务同时返回新旧格式时，仅用重置时间吻合的旧计数校准已有窗口。若提供月度明细，Kimi Code 和其他功能的已用百分比都以月度总额度为分母。
+- MiniMax 需要有查询套餐权限的 Coding Plan 密钥。
 - OpenRouter 的余额和密钥查询分别使用 `/api/v1/credits` 和 `/api/v1/key`。部分密钥只能读取本身用量，此时请选择「OpenRouter 密钥」。
 - 仅显示响应中能识别的额度和余额。缺少 5 小时窗口时不补占位行。余额可为负数，按原币种显示。未接入浏览器登录或团队用量的服务可尝试[本地报告](codexbar.md)。
 

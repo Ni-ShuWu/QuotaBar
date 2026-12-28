@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <algorithm>
+#include "submenu.h"
 
 namespace qb {
 inline POINT iconCenter(const RECT& r) {
@@ -54,6 +55,18 @@ inline RECT placeRowMenu(RECT work,RECT row,int x,int width,int desired,int dpi,
     const int height=std::min(desired,std::max(1,down?below:above));
     const int top=down?row.bottom+gap:row.top-gap-height;
     return {left,top,left+width,top+height};
+}
+
+inline submenu::Rect menuRect(RECT r) {
+    return {int(r.left),int(r.top),int(r.right),int(r.bottom)};
+}
+inline RECT placeSubmenu(RECT work,RECT parent,RECT row,int width,int desired,int pad,int dpi,RECT overflow={}) {
+    auto b=submenu::place(menuRect(work),menuRect(parent),menuRect(row),width,desired,pad,
+                          MulDiv(6,dpi,96),menuRect(overflow));
+    return {b.left,b.top,b.right,b.bottom};
+}
+inline int submenuProgress(POINT start,POINT point,RECT child,int dpi) {
+    return submenu::progress({int(start.x),int(start.y)},{int(point.x),int(point.y)},menuRect(child),MulDiv(5,dpi,96));
 }
 
 inline TrayPlacement placeTrayPanel(RECT work,RECT icon,int width,int desired,int dpi,RECT monitor={},RECT overflow={}) {

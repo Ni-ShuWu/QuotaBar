@@ -10,6 +10,8 @@ struct Metric {
     int64_t reset=0;
     std::string text;
     int minutes=0;
+    bool blocked=false;
+    int paceMinutes() const { return blocked?0:minutes; }
 };
 struct ServiceData {
     std::vector<Metric> metrics;

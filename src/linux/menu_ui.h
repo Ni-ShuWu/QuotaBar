@@ -1,4 +1,7 @@
 #pragma once
+#include "submenu.h"
+#include <QtCore/QTimer>
+#include <QtCore/QPointer>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
@@ -21,7 +24,109 @@ inline QRect menuBounds(QRect work,QRect row,int x,QSize size) {
     return {{left,down?row.bottom()+3:row.top()-2-size.height()},size};
 }
 
-class MenuButton final : public QPushButton {
+inline qb::submenu::Rect menuRect(QRect b) {
+    return {b.x(),b.y(),b.x()+b.width(),b.y()+b.height()};
+}
+inline qb::submenu::Point menuPoint(QPoint p) { return {p.x(),p.y()}; }
+
+class FlyMenu final : public QMenu {
+    FlyMenu* owner=nullptr;
+    QPointer<FlyMenu> child;
+    QTimer dwell;
+    QPoint start,pending;
+    int progress=0;
+    bool tracking=false;
+    void resetAim() {
+        dwell.stop();
+        progress=0;
+        tracking=false;
+    }
+    QRect opener() const {
+        auto row=owner->actionGeometry(menuAction());
+        return {owner->mapToGlobal(row.topLeft()),row.size()};
+    }
+    void showEvent(QShowEvent* e) override {
+        QMenu::showEvent(e);
+        if (!owner) return;
+        owner->child=this;
+        const auto row=opener();
+        auto screen=QGuiApplication::screenAt(row.center());
+        const auto work=(screen?screen:owner->screen())->availableGeometry();
+        const int pad=actions().isEmpty()?5:std::max(0,actionGeometry(actions().first()).top());
+        auto pos=qb::submenu::place(menuRect(work),menuRect(owner->geometry()),menuRect(row),
+                                    width(),height(),pad,6);
+        move(pos.left,pos.top);
+    }
+    void hideEvent(QHideEvent* e) override {
+        resetAim();
+        if (owner && owner->child==this) {
+            owner->resetAim();
+            owner->child=nullptr;
+        }
+        QMenu::hideEvent(e);
+    }
+    void enterEvent(QEnterEvent* e) override {
+        if (owner) owner->resetAim();
+        QMenu::enterEvent(e);
+    }
+    void leaveEvent(QEvent* e) override {
+        resetAim();
+        QMenu::leaveEvent(e);
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        resetAim();
+        QMenu::mousePressEvent(e);
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        resetAim();
+        QMenu::keyPressEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        auto point=e->globalPosition().toPoint();
+        auto hit=actionAt(e->position().toPoint());
+        if (child && child->isVisible() && tracking && hit!=child->menuAction() && !e->buttons()) {
+            int dx=qb::submenu::progress(menuPoint(start),menuPoint(point),menuRect(child->geometry()),5);
+            if (dx>0 && dx+2>=progress) {
+                pending=point;
+                if (dx>progress) {
+                    progress=dx;
+                    dwell.start(qb::submenu::dwellMs);
+                }
+                return;
+            }
+            if (hit && !hit->isSeparator() && hit->isEnabled()) child->hide();
+        }
+        resetAim();
+        if (hit && hit->menu()) { start=point; tracking=true; }
+        QMenu::mouseMoveEvent(e);
+    }
+public:
+    explicit FlyMenu(QWidget* parent=nullptr):QMenu(parent) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        dwell.setSingleShot(true);
+        connect(&dwell,&QTimer::timeout,this,[this]{
+            auto hit=actionAt(mapFromGlobal(pending));
+            resetAim();
+            if (!child || !hit || hit->isSeparator() || !hit->isEnabled() || hit==child->menuAction()) return;
+            child->hide();
+            setActiveAction(hit);
+        });
+    }
+    FlyMenu* branch(const QString& label) {
+        auto item=new FlyMenu(this);
+        item->setTitle(label);
+        item->owner=this;
+        addMenu(item);
+        return item;
+    }
+    void rebuild() {
+        resetAim();
+        qDeleteAll(findChildren<QMenu*>(QString{},Qt::FindDirectChildrenOnly));
+        clear();
+    }
+};
+
+class MenuButton : public QPushButton {
     std::optional<QPoint> release;
     void mouseReleaseEvent(QMouseEvent* e) override {
         if (e->button()==Qt::LeftButton) release=e->globalPosition().toPoint();

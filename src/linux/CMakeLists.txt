@@ -1,6 +1,9 @@
-find_package(Qt6 6.2 REQUIRED COMPONENTS Network Widgets)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Network Widgets Svg)
 add_executable(quotabar main.cpp)
-target_link_libraries(quotabar PRIVATE parser Qt6::Network Qt6::Widgets)
+target_link_libraries(quotabar PRIVATE parser Qt6::Network Qt6::Widgets Qt6::Svg)
+file(GLOB provider_icons CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/assets/*.svg")
+qt_add_resources(quotabar "providers" PREFIX "/icons" BASE "${PROJECT_SOURCE_DIR}/assets"
+                 FILES ${provider_icons})
 target_compile_definitions(quotabar PRIVATE QT_NO_KEYWORDS)
 
 add_test(NAME linux_tray_demo COMMAND quotabar --self-test)
