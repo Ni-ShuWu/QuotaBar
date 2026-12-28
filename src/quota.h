@@ -1,4 +1,5 @@
 #pragma once
+#include "subscription.h"
 #include <yyjson.h>
 #include <cstdint>
 #include <memory>
@@ -32,6 +33,7 @@ struct Usage {
     WindowData five, week;
     const wchar_t* error = nullptr;
     const wchar_t* plan = L"";
+    Subscription subscription{};
 
     // All views use the same set of reported periods. Zero is valid quota.
     template<class F> void eachWindow(F visit) const {
@@ -39,17 +41,28 @@ struct Usage {
         if (week.remaining >= 0) visit(Period{L"每周",L"7d",true},week);
     }
 };
-inline Usage decode(std::string_view body, int64_t now) {
+inline Usage decode(std::string_view body, int64_t now,std::string_view expectedId={}) {
     auto doc = parse(body);
-    auto limits = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "rate_limit");
+    auto root = yyjson_doc_get_root(doc.get());
+    auto limits = yyjson_obj_get(root, "rate_limit");
     Usage result;
-    auto plan = yyjson_obj_get(yyjson_doc_get_root(doc.get()),"plan_type");
+    if (!expectedId.empty() && !sub_detail::matches(root,expectedId)) {
+        result.error=L"额度响应账号与当前登录不符";
+        return result;
+    }
+    auto plan = yyjson_obj_get(root,"plan_type");
     if (yyjson_equals_str(plan,"pro")) result.plan=L"Pro";
     else if (yyjson_equals_str(plan,"plus")) result.plan=L"Plus";
     else if (yyjson_equals_str(plan,"free")) result.plan=L"Free";
     else if (yyjson_equals_str(plan,"team")) result.plan=L"Team";
     else if (yyjson_equals_str(plan,"business")) result.plan=L"Business";
     else if (yyjson_equals_str(plan,"enterprise")) result.plan=L"Enterprise";
+    if (!yyjson_equals_str(plan,"free")) {
+        auto subscription=yyjson_obj_get(root,"subscription");
+        if (expectedId.empty() || sub_detail::matches(subscription,expectedId))
+            result.subscription=sub_detail::active(subscription);
+        if (!result.subscription) result.subscription=sub_detail::active(root);
+    }
     for (bool primary : {true,false}) {
         auto w = yyjson_obj_get(limits, primary ? "primary_window" : "secondary_window");
         auto period = yyjson_obj_get(w, "limit_window_seconds");

@@ -22,27 +22,6 @@ inline std::string field(yyjson_val* v,const char* k) {
     auto a=yyjson_obj_get(v,k);
     return yyjson_is_str(a)?std::string(yyjson_get_str(a),yyjson_get_len(a)):"";
 }
-inline int64_t isoTime(const std::string& s) {
-    using namespace std::chrono;
-    int y,m,d,h,min,sec,pos=0;
-    if (std::sscanf(s.c_str(),"%4d-%2d-%2dT%2d:%2d:%2d%n",&y,&m,&d,&h,&min,&sec,&pos)!=6 ||
-        pos!=19 || h<0 || h>=24 || min<0 || min>=60 || sec<0 || sec>=60) return 0;
-    year_month_day date{year{y},month{unsigned(m)},day{unsigned(d)}};
-    if (!date.ok()) return 0;
-    size_t p=pos;
-    if (s[p]=='.') { ++p; while(p<s.size() && s[p]>='0' && s[p]<='9') ++p; }
-    int offset=0;
-    if (s.substr(p)!="Z") {
-        int oh,om;
-        if (s.size()!=p+6 || (s[p]!='+' && s[p]!='-') ||
-            std::sscanf(s.c_str()+p+1,"%2d:%2d",&oh,&om)!=2 ||
-            oh<0 || oh>23 || om<0 || om>59) return 0;
-        offset=(s[p]=='+'?1:-1)*(oh*60+om);
-    }
-    auto result=(sys_days{date}+hours{h}+minutes{min-offset}+seconds{sec}).time_since_epoch().count();
-    return result>0?result:0;
-}
-
 inline std::string trimmed(std::string s) {
     auto p=s.find_first_not_of(" \r\n\t");
     return p==s.npos?"":s.substr(p,s.find_last_not_of(" \r\n\t")-p+1);

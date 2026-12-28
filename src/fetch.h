@@ -17,6 +17,8 @@ inline std::wstring env(const wchar_t* name) {
 struct Secret {
     std::wstring headers;
     std::vector<char> file;
+    std::string accountId;
+    Subscription subscription{};
     ~Secret() {
         if (!file.empty()) SecureZeroMemory(file.data(),file.size());
         if (!headers.empty()) SecureZeroMemory(headers.data(),headers.size()*sizeof(wchar_t));
@@ -44,6 +46,8 @@ struct Secret {
         };
         auto token=get("access_token"), id=get("account_id");
         if (!headerSafe(token) || (!id.empty() && !headerSafe(id))) return false;
+        accountId=canonicalAccountId(id);
+        subscription=codexTokenSubscription(tokens);
         headers.reserve(token.size()+id.size()+100);
         headers=L"Authorization: Bearer ";
         headers.append(token.begin(),token.end());
@@ -57,12 +61,13 @@ struct Secret {
 };
 // All endpoints are fixed by compiled provider descriptors. Never forward auth on redirects.
 inline const wchar_t* request(const wchar_t* server,const wchar_t* path,const std::wstring& headers,
-                              std::string& body) {
+                              std::string& body,bool brief=false) {
     using Http = std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
     auto fail=L"连接失败，请检查网络后重试";
-    Http session(WinHttpOpen(headers.find(L"User-Agent:")==std::wstring::npos?L"QuotaBar/0.4":nullptr,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    Http session(WinHttpOpen(headers.find(L"User-Agent:")==std::wstring::npos?L"QuotaBar/0.5":nullptr,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         nullptr,nullptr,0),WinHttpCloseHandle);
-    if (!session || !WinHttpSetTimeouts(session.get(),5000,5000,8000,10000)) return fail;
+    if (!session || !WinHttpSetTimeouts(session.get(),brief?1500:5000,brief?1500:5000,
+                                        brief?1500:8000,brief?3000:10000)) return fail;
     Http host(WinHttpConnect(session.get(),server,443,0),WinHttpCloseHandle);
     if (!host) return fail;
     Http req(WinHttpOpenRequest(host.get(),L"GET",path,
@@ -87,11 +92,27 @@ inline const wchar_t* request(const wchar_t* server,const wchar_t* path,const st
         body.append(buf,n);
     }
 }
-inline Usage fetch(const std::wstring& home) {
+inline Usage fetch(const std::wstring& home,std::string* accountId=nullptr) {
+    if (accountId) accountId->clear();
     Secret auth;
     if (!auth.load(home)) return {{},{},L"未找到有效登录，请运行 codex login"};
     std::string body;
     if (auto error=request(L"chatgpt.com",L"/backend-api/wham/usage",auth.headers,body)) return {{},{},error};
-    return decode(body,std::time(nullptr));
+    auto now=std::time(nullptr);
+    auto usage=decode(body,now,auth.accountId);
+    if (usage.error) return usage;
+    if (accountId) *accountId=auth.accountId;
+    if (usage.subscription || std::wstring_view(usage.plan)==L"Free") return usage;
+    auto path=subscriptionPath(auth.accountId);
+    if (path.empty()) return usage;
+
+    // A Codex OAuth login may not have billing access. A denied or missing
+    // subscription response should never invalidate the quota result.
+    body.clear();
+    std::wstring target(path.begin(),path.end());
+    if (!request(L"chatgpt.com",target.c_str(),auth.headers,body,true))
+        usage.subscription=decodeSubscription(body,auth.accountId);
+    if (!usage.subscription && auth.subscription.activeUntil>now) usage.subscription=auth.subscription;
+    return usage;
 }
 }

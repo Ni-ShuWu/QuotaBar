@@ -16,6 +16,7 @@ struct ServiceData {
     std::string plan;
     std::string error;
     int64_t captured=0;
+    Subscription subscription{};
 };
 struct ServiceSpec {
     const char *id,*name,*env,*host,*path,*authPrefix,*extraHeaders,*dashboard;

@@ -253,6 +253,15 @@ inline void append(std::vector<ImportedService>& out,yyjson_val* entry) {
     for (auto p:{"Free","Pro","Plus","Team","Max","Max 5x","Max 20x","Business","Enterprise","Ultra","Pro+"})
         if (lower(p)==plan) data.plan=p;
     data.captured=isoTime(str(usage,"updatedAt"));
+    data.subscription=reportSubscription(usage);
+    if (!data.subscription && id=="codex") {
+        auto dashboard=yyjson_obj_get(entry,"openaiDashboard");
+        auto account=lower(str(identity,"accountID")), owner=lower(str(dashboard,"accountID"));
+        auto email=lower(str(identity,"accountEmail",320)), signedIn=lower(str(dashboard,"signedInEmail",320));
+        if ((account.empty() || owner.empty() || account==owner) &&
+            (email.empty() || signedIn.empty() || email==signedIn))
+            data.subscription=reportSubscription(dashboard);
+    }
     windows(s,usage,yyjson_obj_get(entry,"rateWindowLabels"));
     balances(data,entry,usage);
     details(data,usage);
