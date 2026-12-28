@@ -2,6 +2,8 @@
 #include <yyjson.h>
 #include <cstdint>
 #include <memory>
+#include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,14 +16,40 @@ struct WindowData {
     double remaining = -1;
     int64_t reset = 0;
 };
+// Percentage points above (+) or below (-) a uniform weekly budget.
+inline std::optional<int> weeklyPace(WindowData w,int64_t now) {
+    constexpr int64_t week=7*24*3600;
+    if (w.remaining<0 || w.remaining>100 || w.reset<=now || w.reset>now+week) return {};
+    const double left=100.0*(w.reset-now)/week;
+    if (left>97) return {};
+    return int(std::round(left-w.remaining));
+}
+struct Period {
+    const wchar_t *label, *shortName;
+    bool weekly;
+};
 struct Usage {
     WindowData five, week;
     const wchar_t* error = nullptr;
+    const wchar_t* plan = L"";
+
+    // All views use the same set of reported periods. Zero is valid quota.
+    template<class F> void eachWindow(F visit) const {
+        if (five.remaining >= 0) visit(Period{L"5 小时",L"5h",false},five);
+        if (week.remaining >= 0) visit(Period{L"每周",L"7d",true},week);
+    }
 };
 inline Usage decode(std::string_view body, int64_t now) {
     auto doc = parse(body);
     auto limits = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "rate_limit");
     Usage result;
+    auto plan = yyjson_obj_get(yyjson_doc_get_root(doc.get()),"plan_type");
+    if (yyjson_equals_str(plan,"pro")) result.plan=L"Pro";
+    else if (yyjson_equals_str(plan,"plus")) result.plan=L"Plus";
+    else if (yyjson_equals_str(plan,"free")) result.plan=L"Free";
+    else if (yyjson_equals_str(plan,"team")) result.plan=L"Team";
+    else if (yyjson_equals_str(plan,"business")) result.plan=L"Business";
+    else if (yyjson_equals_str(plan,"enterprise")) result.plan=L"Enterprise";
     for (bool primary : {true,false}) {
         auto w = yyjson_obj_get(limits, primary ? "primary_window" : "secondary_window");
         auto period = yyjson_obj_get(w, "limit_window_seconds");
