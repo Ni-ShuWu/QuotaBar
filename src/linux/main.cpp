@@ -1,4 +1,5 @@
 #include "data.h"
+#include "tokens_cli.h"
 #include "provider_tabs.h"
 #include "usage_ui.h"
 #include "account_form.h"
@@ -150,6 +151,9 @@ class Panel final:public QWidget {
     QScrollArea scroll;
     QString hint;
     QTimer timer,minute;
+    TokensSubmission tokens;
+    QString tokensMessage;
+    QTimer clearTokens;
     QPoint anchor;
     std::vector<std::shared_ptr<Account>> accounts;
     QThreadPool pool;
@@ -599,11 +603,34 @@ class Panel final:public QWidget {
         input->setFocus();
         dialog.exec();
     }
+    void tokensAction(FlyMenu& menu) {
+        if (demo) return;
+        if (tokens.busy()) {
+            menu.addAction("正在上报 Token 用量…")->setEnabled(false);
+            return;
+        }
+        auto path=findTokens();
+        if (path.isEmpty()) return;
+        menu.addAction("上报 Token 用量",this,[this,path]{
+            if (tokens.busy()) return;
+            clearTokens.stop();
+            tokensMessage="正在上报 Token 用量…";
+            tokens.start(path,[this](bool success){
+                tokensMessage=success?"Token 用量已上报":"上报失败，请检查 tokens-cli 登录状态和网络。";
+                clearTokens.start(15000);
+                if (docked && !isVisible())
+                    tray.showMessage("QuotaBar",tokensMessage,success?QSystemTrayIcon::Information:QSystemTrayIcon::Warning);
+                render();
+            });
+            render();
+        });
+    }
     void fillMenu(FlyMenu& menu,bool fromTray) {
         menu.rebuild();
         if (fromTray) {
             menu.addAction("显示额度",this,[this]{open();});
             menu.addAction("刷新全部\tF5",this,[this]{refresh();});
+            tokensAction(menu);
             menu.addSeparator();
         }
         auto check=[this,&menu](const char* label,bool& flag,auto apply) {
@@ -823,6 +850,7 @@ class Panel final:public QWidget {
             tabs[i].display(key,text,i==activeSlot,dark,used && value>=0?100-value:value);
         }
         auto now=QDateTime::currentSecsSinceEpoch();
+        if (!tokensMessage.isEmpty()) label(tokensMessage,"caption");
         if (accounts.empty() || (selected<0 && tab!=3)) label("请点击下方「添加账号」开始监控。");
         for (int i=0;i<int(accounts.size());++i) {
             if (tab!=3 && i!=selected) continue;
@@ -987,12 +1015,13 @@ class Panel final:public QWidget {
     void more() {
         actionsMenu.rebuild();
         actionsMenu.addAction("刷新全部\tF5",this,[this]{refresh();});
+        tokensAction(actionsMenu);
         if (tab<2) actionsMenu.addAction("服务状态",this,[this]{
             if (!demo) QDesktopServices::openUrl(QUrl(tab==0?"https://status.openai.com/":"https://www.google.com/appsstatus/dashboard/"));
         });
         actionsMenu.addSeparator();
         actionsMenu.addAction("关于 QuotaBar",this,[this]{
-            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.13  ·  Linux\n\n每 5 分钟刷新额度。\n部分服务图标来自 CodexBar。");
+            QMessageBox::about(this,"QuotaBar","QuotaBar 0.5.14  ·  Linux\n\n每 5 分钟刷新额度。\n部分服务图标来自 CodexBar。");
         });
         actionsMenu.addAction("退出 QuotaBar",qApp,&QCoreApplication::quit);
         moreButton.openMenu(actionsMenu);
@@ -1159,6 +1188,8 @@ public:
             if (reason==QSystemTrayIcon::Trigger) togglePanel();
         });
         connect(&timer,&QTimer::timeout,this,[this]{refresh();});
+        clearTokens.setSingleShot(true);
+        connect(&clearTokens,&QTimer::timeout,this,[this]{tokensMessage.clear();render();});
         connect(&minute,&QTimer::timeout,this,[this]{if (isVisible()) render();});
         refresh();
         if (docked) {

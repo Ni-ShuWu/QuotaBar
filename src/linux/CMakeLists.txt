@@ -9,6 +9,11 @@ target_compile_definitions(quotabar PRIVATE QT_NO_KEYWORDS)
 
 add_test(NAME linux_tray_demo COMMAND quotabar --self-test)
 set_tests_properties(linux_tray_demo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+add_executable(tokens_tests ../../tests/linux_tokens.cpp)
+target_include_directories(tokens_tests PRIVATE ..)
+target_link_libraries(tokens_tests PRIVATE Qt6::Core)
+add_test(NAME linux_tokens COMMAND tokens_tests)
+set_tests_properties(linux_tokens PROPERTIES TIMEOUT 15)
 
 include(GNUInstallDirs)
 install(TARGETS quotabar RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

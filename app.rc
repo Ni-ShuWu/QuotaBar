@@ -18,8 +18,8 @@
 117 RCDATA "assets/cursor.svg"
 118 RCDATA "assets/openkodo.svg"
 1 VERSIONINFO
-FILEVERSION 0,5,13,0
-PRODUCTVERSION 0,5,13,0
+FILEVERSION 0,5,14,0
+PRODUCTVERSION 0,5,14,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -29,7 +29,7 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "QuotaBar - Quota monitor"
    VALUE "ProductName", "QuotaBar"
-   VALUE "FileVersion", "0.5.13"
+   VALUE "FileVersion", "0.5.14"
    VALUE "OriginalFilename", "QuotaBar.exe"
   END
  END

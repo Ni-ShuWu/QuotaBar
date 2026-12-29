@@ -1,6 +1,7 @@
 #include <micula/window.h>
 #include <micula/tip.h>
 #include "viewer.h"
+#include "tokens_cli.h"
 #include "windows_services.h"
 #include "popup_menu.h"
 #include "account_form.h"
@@ -312,6 +313,9 @@ struct Panel final : Window {
     std::vector<std::unique_ptr<Account>> accounts;
     std::vector<std::unique_ptr<Account>> retiring;
     qb::ViewerReader viewer;
+    qb::tokens::Submission tokens;
+    Str tokensMessage;
+    ULONGLONG clearTokensAt=0;
     bool viewerEnabled=true,hideClaude=false;
     Str viewerMessage;
     ULONGLONG clearMessageAt=0;
@@ -645,6 +649,7 @@ struct Panel final : Window {
         if (!a) line(service==1?L"通过官方 CLI 读取本机登录，或添加独立账号。":L"点击下方「添加账号」开始监控额度。",TextRole::Caption);
         if (!reportError.empty() && (overview || service==3)) line(reportError,TextRole::Caption);
         if (!viewerMessage.empty()) line(viewerMessage,TextRole::Caption);
+        if (!tokensMessage.empty()) line(tokensMessage,TextRole::Caption);
         bool first=true;
         for (auto& account:accounts) {
             if (!overview && account.get()!=a) continue;
@@ -1433,6 +1438,7 @@ struct Panel final : Window {
         if (trayMenu) {
             m.Item(L"显示额度",{},L"",[this]{ command(1); });
             m.Item(L"立即刷新",glyph::kRefresh,L"F5",[this]{ command(2); });
+            tokensAction(m);
             m.Separator();
         }
         m.Check(L"隐私模式",privacy,[this](bool){command(43);});
@@ -1488,7 +1494,7 @@ struct Panel final : Window {
         if (mode==Mode::Add && service==0 && !demo) return command(4,1);
         if (mode==Mode::About || mode==Mode::CurrentAgy || (mode==Mode::Add && demo)) {
             menuOpen=true;
-            if (mode==Mode::About) warn(L"QuotaBar 0.5.13  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，部分服务图标采用其 MIT 许可资源。");
+            if (mode==Mode::About) warn(L"QuotaBar 0.5.14  ·  Windows x64\n\n每 5 分钟刷新额度。\n界面参考 CodexBar，部分服务图标采用其 MIT 许可资源。");
             else if (demo) warn(L"演示模式仅显示模拟账号。正常启动 QuotaBar 即可添加账号。");
             else manage(false,4);
             menuOpen=false;
@@ -1646,6 +1652,7 @@ struct Panel final : Window {
             });
             int i=0;
             bool changed=pollViewer(now);
+            changed|=pollTokens(now);
             changed|=pollImports();
             for (auto& a:accounts) {
                 if (a->profile.viewer() || a->profile.imported) continue;

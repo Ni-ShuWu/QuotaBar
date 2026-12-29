@@ -83,7 +83,7 @@ inline const wchar_t* runChild(const Str& exe,Str command,const Str& cwd,std::ve
     bool ready=interactive || UpdateProcThreadAttribute(info.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                                   allowed,sizeof allowed,nullptr,nullptr);
     bool ok=ready && CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,!interactive,flags,
-                                   envBlock.data(),cwd.c_str(),&info.StartupInfo,&pi);
+                                   envBlock.empty()?nullptr:envBlock.data(),cwd.c_str(),&info.StartupInfo,&pi);
     if (!interactive) DeleteProcThreadAttributeList(info.lpAttributeList);
     if (!ok) return fail;
     CloseHandle(pi.hThread);

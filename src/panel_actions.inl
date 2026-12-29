@@ -143,12 +143,45 @@
         updateTray();
         return true;
     }
+    void tokensAction(Menu& m) {
+        if (demo) return;
+        if (tokens.busy()) {
+            m.Item(L"正在上报 Token 用量…",{},L"",nullptr,false);
+            return;
+        }
+        auto path=qb::tokens::find();
+        if (path.empty()) return;
+        m.Item(L"上报 Token 用量",{},L"",[this,path]{
+            tokens.start(path);
+            tokensMessage=L"正在上报 Token 用量…";
+            updateTray();
+        });
+    }
+    bool pollTokens(ULONGLONG now) {
+        if (auto result=tokens.poll()) {
+            tokensMessage=*result?L"Token 用量已上报":L"上报失败，请检查 tokens-cli 登录状态和网络。";
+            clearTokensAt=now+15000;
+            if (tray && (!IsWindowVisible(hwnd) || closing)) {
+                auto notice=icon;
+                notice.uFlags=NIF_INFO;
+                notice.dwInfoFlags=*result?NIIF_INFO:NIIF_WARNING;
+                wcscpy_s(notice.szInfoTitle,L"QuotaBar");
+                wcsncpy_s(notice.szInfo,tokensMessage.c_str(),_TRUNCATE);
+                Shell_NotifyIconW(NIM_MODIFY,&notice);
+            }
+            return true;
+        }
+        if (tokens.busy() || tokensMessage.empty() || now<clearTokensAt) return false;
+        tokensMessage.clear();
+        return true;
+    }
     void moreMenu(Menu& m) {
         if (service<2) m.Item(L"服务状态",{},L"",[this]{
             openLink(service==0?L"https://status.openai.com/":
                 L"https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history");
         });
         m.Item(L"全部刷新",glyph::kRefresh,L"F5",[this]{command(2);});
+        tokensAction(m);
         m.Item(L"关于 QuotaBar",{},L"",[this]{menu(Mode::About);});
         m.Separator();
         m.Item(L"退出 QuotaBar",glyph::kPower,L"",[this]{quit();});

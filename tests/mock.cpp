@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <cstring>
 int main(int argc,char** argv) {
+    if (argc==2 && !std::strcmp(argv[1],"submit")) {
+        auto home=std::getenv("CODEX_HOME");
+        return home && !std::strcmp(home,"tokens-test-home") ? 0 : 1;
+    }
     if (argc==2 && !std::strcmp(argv[1],"--version")) {
         std::puts("1.5.22");
         return 0;

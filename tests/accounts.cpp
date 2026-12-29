@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "viewer.h"
+#include "tokens_cli.h"
 #include "windows_services.h"
 #include <filesystem>
 #include <thread>
@@ -263,6 +264,31 @@ key = "oauth/kimi-code" # Desktop
     region.replace(region.find(".ai"),3,".ai.example.org");
     std::ofstream(kimiConfig)<<region;
     CHECK(kd::load(L"kimi-intl",result));
+    // Only use the isolated fixture, even when the machine has a real tokens-cli.
+    auto bin=root/L"上报 & tokens";
+    fs::create_directories(bin);
+    SetEnvironmentVariableW(L"PATH",L".;relative");
+    SetEnvironmentVariableW(L"CODEX_HOME",L"tokens-test-home");
+    CHECK(qb::tokens::find().empty());
+    auto shim=bin/L"tokens.cmd",native=bin/L"tokens.exe";
+    std::ofstream(shim)<<"@if not \"%~1\"==\"submit\" exit /b 1\n@if not \"%~2\"==\"\" exit /b 2\n@exit /b 0\n";
+    SetEnvironmentVariableW(L"PATH",(L"\""+bin.wstring()+L"\";").c_str());
+    CHECK(qb::tokens::find()==shim.wstring());
+    std::atomic<bool> cancel=false;
+    CHECK(qb::tokens::submit(shim.wstring(),cancel));
+    std::ofstream(shim)<<"@exit /b 7\n";
+    CHECK(!qb::tokens::submit(shim.wstring(),cancel));
+    fs::copy_file(exe,native);
+    CHECK(qb::tokens::find()==native.wstring());
+    qb::tokens::Submission submission;
+    submission.start(native.wstring());
+    submission.start(shim.wstring());
+    CHECK(submission.busy());
+    std::optional<bool> submitted;
+    for (int i=0;i<500 && !submitted;++i) { Sleep(10); submitted=submission.poll(); }
+    CHECK(submitted && *submitted && !submission.busy() && !submission.poll());
+    fs::remove(native);
+    CHECK(!qb::tokens::submit(native.wstring(),cancel));
     fs::remove_all(root);
     return ok && qb::queryAgy(red).front().usage.error ? 0 : 3;
 }
