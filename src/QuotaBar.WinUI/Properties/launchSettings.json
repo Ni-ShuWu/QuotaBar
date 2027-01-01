@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "QuotaBar.WinUI (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "QuotaBar.WinUI (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

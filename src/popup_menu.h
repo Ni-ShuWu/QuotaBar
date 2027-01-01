@@ -7,7 +7,6 @@ namespace menu_ui {
 // Use Micula for focus, hit testing, accessibility, scrolling and submenus.
 // The same paint pass is installed on both levels of the flyout.
 struct ChoicePanel final : MenuPanel {
-    Glass glass;
     struct Quota {
         double remaining=-1;
         Str tip;
@@ -76,9 +75,7 @@ struct ChoicePanel final : MenuPanel {
     void Paint(const Painter& p) override {
         auto& m=*menu;
         p.Shadow(rect,10,1,Menu::kShadowReach,Menu::kShadowDrop);
-        p.FillRound(rect,10,Rgb(p.pal->dark?0x202037:0xE5E7FF,0.95f));
-        glass.rect=rect;
-        glass.Paint(p);
+        p.FillRound(rect,10,Rgb(p.pal->dark?0x252525:0xF9F9F9,0.98f));
         const float top=rect.top+Menu::kPad;
         p.rt->PushAxisAlignedClip({rect.left,top,rect.right,top+m.viewH},D2D1_ANTIALIAS_MODE_ALIASED);
         for (int i=0;i<int(m.rows.size());++i) {
@@ -92,11 +89,11 @@ struct ChoicePanel final : MenuPanel {
                 continue;
             }
             bool hot=row.enabled && (i==m.hot || (m.hot<0 && i==m.subRow && m.SubShown()));
-            auto fg=hot?Rgb(0xFFFFFF):row.enabled?p.pal->textPrimary:Fade(p.pal->textPrimary,0.4f);
-            auto muted=hot?Rgb(0xFFFFFF,0.88f):secondary(p);
-            auto accent=hot?fg:Rgb(p.pal->dark?0x92BFFF:0x124ABB);
+            auto fg=row.enabled?p.pal->textPrimary:p.pal->textDisabled;
+            auto muted=secondary(p);
+            auto accent=p.pal->accent;
             if (hot || row.checked)
-                p.FillRound({l+1,y+1,r-1,y+row.h-1},6,hot?blue():Fade(blue(),0.17f));
+                p.FillRound({l+1,y+1,r-1,y+row.h-1},5,hot?p.pal->subtleHover:Fade(accent,0.08f));
             float left=l+12,right=r-12;
             if (m.iconColumn) {
                 if (row.checked) {
@@ -117,7 +114,7 @@ struct ChoicePanel final : MenuPanel {
                 auto quota=i<int(quotas.size())?&quotas[i]:nullptr;
                 bool active=quota?quota->active:row.shortcut==L"使用中";
                 if (active) {
-                    auto ink=hot?fg:Rgb(p.pal->dark?0x91E5B0:0x156139);
+                    auto ink=accent;
                     p.FillEllipse(right-w-8,cy,3,3,ink);
                     muted=ink;
                 }
@@ -127,7 +124,7 @@ struct ChoicePanel final : MenuPanel {
                     aligned(p,row.shortcut,{right-w,y,right+1,cy+5},p.font->caption,muted);
                     p.FillRound({right-w,cy+6,right,cy+9},1.5f,Fade(fg,0.17f));
                     if (amount>0) {
-                        auto fill=hot?fg:Rgb(amount<=10?0xE96058:amount<=25?0xD7922B:0x46AF81);
+                        auto fill=quotaColor(p,amount<=10);
                         p.FillRound({right-w,cy+6,right-w+std::max(3.f,w*float(amount)/100),cy+9},1.5f,fill);
                     }
                 } else p.Text(row.shortcut,{right-w,y,right+1,y+row.h},p.font->caption,muted);

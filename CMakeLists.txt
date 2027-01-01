@@ -38,6 +38,16 @@ if(WIN32)
     SOURCE_SUBDIR unused)
   FetchContent_MakeAvailable(micula_src)
   add_executable(QuotaBar WIN32 src/main.cpp src/kimi_host.cpp app.rc)
+  # The portable executable stays independent of .NET and WinUI.
+  if(MSVC)
+    add_executable(QuotaBarIcons EXCLUDE_FROM_ALL src/provider_icons.cpp app.rc)
+    target_compile_definitions(QuotaBarIcons PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+    target_include_directories(QuotaBarIcons PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(QuotaBarIcons PRIVATE d2d1 d3d11 windowscodecs shlwapi ole32)
+    add_custom_target(QuotaBarWinUI
+      COMMAND QuotaBarIcons "$<TARGET_FILE_DIR:QuotaBar>/Providers"
+      DEPENDS QuotaBar QuotaBarIcons VERBATIM)
+  endif()
   target_include_directories(QuotaBar PRIVATE "${micula_src_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
   target_compile_definitions(QuotaBar PRIVATE UNICODE _UNICODE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
   target_link_libraries(QuotaBar PRIVATE parser shlwapi winhttp ws2_32 iphlpapi d2d1 d3d11 dcomp dwmapi dwrite dxgi comctl32

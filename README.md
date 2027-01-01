@@ -89,6 +89,8 @@ Context Viewer 默认读取本地缓存。只有在 Windows 设置中明确启�
 
 ## 从源码构建
 
+Windows 另有 [WinUI 3 + MVVM 版](docs/windows.md#winui-3-版)，提供多账号窗口和任务栏进度。原有的 C++ 单文件版仍可独立构建。
+
 需要 CMake 3.24+ 和支持 C++20 的编译器。首次配置会下载依赖源码。
 
 <details>

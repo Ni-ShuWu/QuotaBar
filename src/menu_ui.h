@@ -14,24 +14,25 @@ namespace menu_ui {
 using namespace micula;
 using Microsoft::WRL::ComPtr;
 using Str=std::wstring;
-inline auto tint(bool google) { return Rgb(google?0x60BA7E:0x49A3B0); }
-inline auto blue() { return Rgb(0x3478F6); }
-// Dimensions are in logical pixels. The reference menu is 620 px wide at 2x.
-constexpr int menuWidth=310;
-constexpr float edge=6,inset=16-edge;
-inline auto secondary(const Painter& p) { return Fade(p.pal->textPrimary,0.58f); }
+inline auto quotaColor(const Painter& p,bool low) {
+    return low?Rgb(p.pal->dark?0xFF99A4:0xC42B1C):p.pal->accent;
+}
+// Dimensions are in logical pixels.
+constexpr int menuWidth=376;
+constexpr float edge=12,inset=10;
+inline auto secondary(const Painter& p) { return p.pal->textSecondary; }
 inline void configureFonts() {
     auto& f=CurrentFonts();
     auto set=[&](IDWriteTextFormat*& format,float size,DWRITE_FONT_WEIGHT weight) {
-        if (auto next=MakeFormat(f.dw,L"Segoe UI Variable Text",weight,size)) {
+        if (auto next=MakeFormat(f.dw,L"Segoe UI",weight,size)) {
             if (format) format->Release();
             format=next;
         }
     };
-    set(f.body,13.5f,DWRITE_FONT_WEIGHT_NORMAL);
-    set(f.bodyStrong,13.5f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    set(f.caption,10.75f,DWRITE_FONT_WEIGHT_MEDIUM);
-    set(f.subtitle,14.f,DWRITE_FONT_WEIGHT_BOLD);
+    set(f.body,14.f,DWRITE_FONT_WEIGHT_NORMAL);
+    set(f.bodyStrong,14.f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    set(f.caption,12.f,DWRITE_FONT_WEIGHT_MEDIUM);
+    set(f.subtitle,17.f,DWRITE_FONT_WEIGHT_SEMI_BOLD);
     ++f.formatGeneration;
     for (auto& widths:f.widths) widths.clear();
 }
@@ -40,30 +41,12 @@ inline void configureFonts() {
 struct Glass : View {
     PointF slideOffset{};
     PointF ChildVisualOffset(const Widget&) const override { return slideOffset; }
-    ComPtr<ID2D1RadialGradientBrush> glow;
-    ComPtr<ID2D1DeviceContext> device;
     void Paint(const Painter& p) override {
         bool dark=p.pal->dark;
-        if (device.Get()!=p.rt || dark!=lastDark) {
-            device=p.rt;
-            lastDark=dark;
-            glow.Reset();
-            D2D1_GRADIENT_STOP stops[]={
-                {0,Rgb(dark?0x6A456D:0xFFDAFF,0.82f)},
-                {1,Rgb(dark?0x403E68:0xD0D5FF,0.f)}
-            };
-            ComPtr<ID2D1GradientStopCollection> colors;
-            if (SUCCEEDED(p.rt->CreateGradientStopCollection(stops,2,&colors)))
-                p.rt->CreateRadialGradientBrush(
-                    D2D1::RadialGradientBrushProperties({54,105},{0,0},304,165),
-                    colors.Get(),&glow);
-        }
-        p.FillRound(rect,10,Rgb(dark?0x212238:0xBCC2FF,0.84f));
-        auto box=D2D1::RoundedRect(rect,10,10);
-        if (glow) p.rt->FillRoundedRectangle(box,glow.Get());
-        p.StrokeRound(rect,10,Rgb(0xFFFFFF,dark?0.21f:0.67f),0.8f);
+        // The HWND owns the outline. A second rounded stroke leaves a bright
+        // fringe between the independently rasterized curves.
+        p.Fill(rect,Rgb(dark?0x202020:0xF3F3F3,0.13f));
     }
-    bool lastDark=false;
 };
 inline Str percent(double n) {
     wchar_t s[24];
@@ -93,18 +76,20 @@ inline void aligned(const Painter& p,const Str& text,RectF box,IDWriteTextFormat
     box.left+=std::max(0.f,Width(box)-std::ceil(p.font->Measure(f,text)))*alignment;
     p.Text(text,box,f,color);
 }
-inline void track(const Painter& p,RectF box,double value,bool google,float opacity=1.f) {
+inline void track(const Painter& p,RectF box,double value,bool low,float opacity=1.f) {
     float r=Height(box)/2;
     p.FillRound(box,r,Fade(p.pal->textPrimary,opacity*(Height(box)>4?0.075f:0.24f)));
     if (value<=0) return;
     box.right=box.left+std::max(2*r,Width(box)*float(value/100));
-    p.FillRound(box,r,Fade(tint(google),opacity));
+    p.FillRound(box,r,Fade(quotaColor(p,low),opacity));
 }
 
 struct Divider : Widget {
-    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(13)}; }
+    bool line;
+    explicit Divider(bool draw=true):line(draw){}
+    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(line?13:7)}; }
     void Paint(const Painter& p) override {
-        p.Fill({rect.left+inset,rect.top+6,rect.right-inset,rect.top+7},Fade(p.pal->textPrimary,0.16f));
+        if (line) p.Fill({rect.left+2,rect.top+6,rect.right-2,rect.top+7},p.pal->cardStroke);
     }
     bool Covers(float,float) const override { return false; }
 };
@@ -116,11 +101,11 @@ struct Item : Button {
     Item(Str label,Symbol icon,std::function<void()> cb)
         : Button(std::move(label),ButtonStyle::Subtle,std::move(cb)),symbol(icon) {}
     micula::Want Measure(const Room&) const override {
-        return {symbol==Symbol::Pin || symbol==Symbol::More?Axis::Fixed(34):Axis::Fill(),Axis::Fixed(24)};
+        return {symbol==Symbol::Pin || symbol==Symbol::More?Axis::Fixed(36):Axis::Fill(),Axis::Fixed(34)};
     }
     void icon(const Painter& p,D2D1_COLOR_F color) const {
         auto old=p.Save();
-        p.rt->SetTransform(D2D1::Matrix3x2F::Translation(rect.left+inset+1,rect.top+5)*old);
+        p.rt->SetTransform(D2D1::Matrix3x2F::Translation(rect.left+inset+1,rect.top+10)*old);
         auto brush=p.Brush(color);
         auto line=[&](float x,float y,float endX,float endY) {
             p.rt->DrawLine({x,y},{endX,endY},brush,1.15f);
@@ -146,8 +131,8 @@ struct Item : Button {
         auto fg=enabled?p.pal->textPrimary:Fade(p.pal->textPrimary,0.43f);
         if (enabled && (hoverT>0 || marked)) {
             const float t=marked?1.f:hoverT;
-            p.FillRound(rect,5,Fade(blue(),t));
-            fg=Mix(fg,Rgb(0xFFFFFF),t);
+            p.FillRound(rect,5,marked?Fade(p.pal->accent,0.14f):Fade(p.pal->subtleHover,t));
+            if (marked) fg=p.pal->accent;
         }
         auto box=rect;
         box.left+=inset; box.right-=inset;
@@ -192,7 +177,7 @@ struct Footer : View {
         auto layout=new RowLayout();
         layout->spec.rowGap=2;
         SetLayout(layout);
-        settings=Add(new PopupItem(L"设置…",Symbol::Settings,std::move(options)));
+        settings=Add(new PopupItem(L"设置",Symbol::Settings,std::move(options)));
         pin=Add(new menu_ui::Item(L"固定面板",Symbol::Pin,std::move(toggle)));
         setPinned(false);
         Add(new PopupItem(L"更多",Symbol::More,std::move(more)))->SetTips(L"更多操作");
@@ -237,8 +222,7 @@ struct Switcher : View {
         auto first=children.front()->rect;
         const float stride=children[1]->rect.left-first.left;
         const float x=rect.left+first.left+Width(first)/2+slot.value*stride;
-        const float w=std::min(Width(first)/2,34.f);
-        p.FillRound({x-w,rect.top,x+w,rect.bottom},6,blue());
+        p.FillRound({x-16,rect.bottom-3,x+16,rect.bottom},1.5f,p.pal->accent);
     }
 };
 
@@ -323,18 +307,17 @@ struct OverviewTitle final : MenuTrigger<Button> {
     }
     void Paint(const Painter& p) override {
         if (!p.IntersectsClip(rect)) return;
-        if (hoverT>0) p.FillRound(rect,5,Fade(blue(),hoverT*0.2f));
+        if (hoverT>0) p.FillRound(rect,5,Fade(p.pal->subtleHover,hoverT));
         const float x=rect.left+inset,y=rect.top+13,r=rect.right-inset;
         auto fg=p.pal->textPrimary;
-        auto color=logo.service==1?Rgb(p.pal->dark?0x99BFFF:0x295FCF):fg;
-        logo.draw(p,x+9,y,20,color);
+        logo.draw(p,x+9,y,20,fg);
         RectF text{x+26,rect.top+3,r-(active?55.f:0.f),rect.bottom-3};
         p.TextWrapped(name,text,p.font->bodyStrong,fg,false,true);
         if (active) {
-            auto green=Rgb(p.pal->dark?0x91E5B0:0x156139);
+            auto accent=p.pal->accent;
             float w=std::ceil(p.font->Measure(p.font->caption,L"使用中"));
-            p.FillEllipse(r-w-8,y,3,3,green);
-            p.Text(L"使用中",{r-w,y-10,r+1,y+10},p.font->caption,green);
+            p.FillEllipse(r-w-8,y,3,3,accent);
+            p.Text(L"使用中",{r-w,y-10,r+1,y+10},p.font->caption,accent);
         }
     }
 };
@@ -379,7 +362,7 @@ struct Tile : MenuTrigger<Button> {
     float pressX=0;
     bool mayDrag=false,dragged=false;
     double value=-1;
-    ComPtr<IDWriteTextFormat> tileFont;
+    bool low=false;
     Tile(Switcher& owner,int id,Str label,Action cb)
         : MenuTrigger(std::move(label),ButtonStyle::Subtle,std::move(cb)),logo{id},slot(id),row(owner) {}
     bool AcceptsMouseButton(MouseButton b) const override {
@@ -418,24 +401,22 @@ struct Tile : MenuTrigger<Button> {
     void OnClick(MouseButton b) override {
         if (!dragged && enabled) open({this,true,b==MouseButton::Right});
     }
-    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(36)}; }
+    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(54)}; }
     void Paint(const Painter& p) override {
-        const float x=(rect.left+rect.right)*0.5f,y=rect.top+10;
-        float w=std::min(Width(rect)/2,34.f);
-        RectF plate{x-w,rect.top,x+w,rect.bottom};
+        const float x=(rect.left+rect.right)*0.5f,y=rect.top+14;
+        RectF plate{rect.left+2,rect.top,rect.right-2,rect.bottom-5};
         float outside=std::clamp((std::abs(row.slot.value-slot)-0.2f)*3.2f,0.f,1.f);
         if (hoverT>0) p.FillRound(plate,6,Fade(p.pal->textPrimary,0.09f*hoverT*outside));
         if (row.dragTo==slot && row.dragFrom!=slot) {
-            p.FillRound(plate,6,Fade(blue(),0.2f));
+            p.FillRound(plate,6,Fade(p.pal->accent,0.12f));
             p.StrokeRound({plate.left+1,plate.top+1,plate.right-1,plate.bottom-1},5,
-                          outside>0.5f?blue():Rgb(0xFFFFFF),1.5f);
+                          p.pal->accent,1.5f);
         }
-        auto fg=Mix(Rgb(0xFFFFFF),secondary(p),outside);
+        auto fg=Mix(p.pal->accent,secondary(p),outside);
         if (row.dragFrom==slot) fg=Fade(fg,0.5f);
-        logo.draw(p,x,y,18,fg);
-        if (!tileFont) tileFont.Attach(MakeFormat(p.font->dw,L"Segoe UI Variable Text",DWRITE_FONT_WEIGHT_SEMI_BOLD,9.5f));
-        aligned(p,GetLabel(),{rect.left,y+6,rect.right,y+20},tileFont?tileFont.Get():p.font->caption,fg,0.5f);
-        if (outside>0 && value>=0) track(p,{x-18,y+21,x+18,y+25},value,logo.service==1,outside);
+        logo.draw(p,x,y,22,fg);
+        aligned(p,GetLabel(),{rect.left,y+11,rect.right,y+30},p.font->caption,fg,0.5f);
+        if (outside>0 && value>=0) track(p,{x-16,y+36,x+16,y+39},value,low,outside);
     }
 };
 
@@ -447,7 +428,7 @@ struct HeadingRow : MenuTrigger<Button> {
     std::function<void()> refresh,back;
     HeadingRow(Action cb,std::function<void()> reload)
         : MenuTrigger(L"",ButtonStyle::Subtle,std::move(cb)),refresh(std::move(reload)) {}
-    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(37)}; }
+    micula::Want Measure(const Room&) const override { return {Axis::Fill(),Axis::Fixed(48)}; }
     void setRefresh(bool running,bool success) {
         if (running || !success) checkedUntil=0;
         else if (busy) checkedUntil=GetTickCount64()+1100;
@@ -462,7 +443,7 @@ struct HeadingRow : MenuTrigger<Button> {
         if (checkedUntil && GetTickCount64()>=checkedUntil) checkedUntil=0;
     }
     void OnPress(float x,float y) override {
-        refreshHit=y>=rect.top+20;
+        refreshHit=y>=rect.top+26;
         backHit=canBack && !refreshHit && x<rect.left+inset+19;
     }
     void OnClick() override {
@@ -482,19 +463,19 @@ struct HeadingRow : MenuTrigger<Button> {
     }
     void Paint(const Painter& p) override {
         if (hoverT>0) p.FillRound(rect,5,Fade(p.pal->textPrimary,hoverT*0.065f));
-        const float x=rect.left+inset,y=rect.top,r=rect.right-inset;
+        const float x=rect.left+inset,y=rect.top+4,r=rect.right-inset;
         if (canBack) p.Text(glyph::kChevronLeft,{x,y+1,x+17,y+23},p.font->iconSmall,p.pal->textPrimary);
         const float labelX=canBack?x+19:x;
         p.Text(GetLabel(),{labelX,y+1,r,y+23},p.font->subtitle,p.pal->textPrimary);
         float left=labelX+p.font->Measure(p.font->subtitle,GetLabel())+10;
-        aligned(p,account,{left,y+1,r-(choose?14:0),y+23},p.font->caption,secondary(p));
+        aligned(p,account,{left,y+1,r-(choose?18:0),y+23},p.font->body,p.pal->textPrimary);
         if (choose) p.Text(glyph::kChevronDown,{r-12,y+1,r,y+23},p.font->iconSmall,secondary(p));
         bool done=checkedUntil && GetTickCount64()<checkedUntil;
         auto old=p.Save();
         if (busy && Animations())
             p.rt->SetTransform(D2D1::Matrix3x2F::Rotation(float(GetTickCount64()%900)*0.4f,{x+6,y+29})*old);
         p.Text(done?glyph::kCheck:glyph::kRefresh,{x,y+20,x+16,y+38},p.font->iconSmall,
-               done?Rgb(p.pal->dark?0x91E5B0:0x156139):secondary(p));
+               done?p.pal->accent:secondary(p));
         p.Restore(old);
         p.Text(subtitle,{x+18,y+20,r-68,y+38},p.font->caption,secondary(p));
         aligned(p,plan,{x,y+20,r,y+38},p.font->caption,secondary(p));
@@ -506,13 +487,16 @@ struct QuotaCard : ScrollView {
     std::vector<MeterKey> resetOverrides;
     bool highlight=false,active=false,overview=false,compact=false;
     void Paint(const Painter& p) override {
+        RectF frame{rect.left+.5f,rect.top+.5f,rect.right-.5f,rect.bottom-.5f};
+        p.FillRound(frame,8,p.pal->cardBg);
+        p.StrokeRound(frame,8,p.pal->cardStroke,1);
         active=false;
         if (!highlight || overview) return;
         for (auto w=surface()?surface()->hovered:nullptr;w;w=w->parent) if (w==this) { active=true; break; }
-        if (active) p.FillRound(rect,5,Rgb(0x0058D0));
+        if (active) p.FillRound(frame,8,p.pal->accent);
     }
     D2D1_COLOR_F ink(const Painter& p,bool muted=false) const {
-        if (active) return Rgb(0xFFFFFF);
+        if (active) return p.pal->accentText;
         return muted?menu_ui::secondary(p):p.pal->textPrimary;
     }
 };
@@ -522,7 +506,7 @@ struct CardLabel : Label {
     void Paint(const Painter& p) override {
         if (!card.active) return Label::Paint(p);
         auto palette=*p.pal;
-        palette.textPrimary=palette.textSecondary=Rgb(0xFFFFFF);
+        palette.textPrimary=palette.textSecondary=palette.accentText;
         auto highlighted=p;
         highlighted.pal=&palette;
         Label::Paint(highlighted);
@@ -541,7 +525,7 @@ struct Meter : Widget {
     Str title,amount,when,alternate,pace;
     qb::WindowData window;
     double value,marker=-1;
-    bool google,used;
+    bool used;
     int minutes,workdays;
     const qb::PaceHistory* history;
     qb::QuotaTone tone=qb::QuotaTone::Normal;
@@ -557,9 +541,9 @@ struct Meter : Widget {
         Widget::Tick(dt);
         fill.Step(dt,0.260f);
     }
-    Meter(QuotaCard& c,Str label,qb::WindowData w,int duration,bool isGoogle,bool showUsed,bool clockTime,
+    Meter(QuotaCard& c,Str label,qb::WindowData w,int duration,bool showUsed,bool clockTime,
           int days,const qb::PaceHistory* log=nullptr)
-        :card(c),title(std::move(label)),window(w),value(showUsed?100-w.remaining:w.remaining),google(isGoogle),
+        :card(c),title(std::move(label)),window(w),value(showUsed?100-w.remaining:w.remaining),
          used(showUsed),minutes(duration),workdays(days),history(log) {
         amount=(used?L"已用 ":L"剩余 ")+percent(value);
         title+=L" "+amount;
@@ -643,7 +627,7 @@ struct Meter : Widget {
         // Toggling this one time label should not move the row under the pointer.
         auto timeWidth=std::max(f->Measure(f->caption,when),f->Measure(f->caption,alternate));
         stacked=!when.empty() && f->Measure(f->bodyStrong,title)+timeWidth+8>room.width-28;
-        return {Axis::Fill(),Axis::Fixed((card.compact || pace.empty()?40:58)+(stacked?16:0))};
+        return {Axis::Fill(),Axis::Fixed((card.compact || pace.empty()?44:62)+(stacked?16:0))};
     }
     void Paint(const Painter& p) override {
         const float x=rect.left+14,y=rect.top,r=rect.right-14,bar=y+(stacked?42:26);
@@ -652,21 +636,20 @@ struct Meter : Widget {
         p.Text(title,{x,y+1,r,y+23},p.font->bodyStrong,ink);
         resetWidth=p.font->Measure(p.font->caption,when);
         aligned(p,when,{x,resetY,r,resetY+18},p.font->caption,HandCursor()?ink:muted);
-        RectF box{x,bar,r,bar+6};
-        p.FillRound(box,3,Fade(ink,card.active?0.26f:0.11f));
+        RectF box{x,bar,r,bar+4};
+        p.FillRound(box,2,Fade(ink,card.active?0.26f:0.11f));
         if (fill.value>0) {
-            box.right=x+std::max(6.f,(r-x)*fill.value/100);
-            auto color=tone==qb::QuotaTone::Critical?Rgb(0xE6595D):
-                tone==qb::QuotaTone::Tight?Rgb(0xDC9134):tint(google);
-            p.FillRound(box,3,card.active?ink:color);
+            box.right=x+std::max(4.f,(r-x)*fill.value/100);
+            auto color=quotaColor(p,tone!=qb::QuotaTone::Normal);
+            p.FillRound(box,2,card.active?ink:color);
         }
         if (marker>=0) {
             float tick=std::clamp(x+(r-x)*float(marker/100),x+2,r-2);
-            auto bg=card.active?Rgb(0x0058D0):p.pal->textPrimary;
-            p.Fill({tick-2,bar,tick+2,bar+6},Fade(bg,0.36f));
-            p.Fill({tick-0.9f,bar,tick+0.9f,bar+6},card.active && marker<=fill.value?bg:ink);
+            auto bg=card.active?p.pal->accent:p.pal->textPrimary;
+            p.FillRound({tick-1,bar-2,tick+1,bar+6},1,card.active && marker<=fill.value?bg:ink);
         }
-        if (!card.compact) p.Text(pace,{x,bar+10,r,bar+28},p.font->caption,muted);
+        if (!card.compact) p.Text(pace,{x,bar+10,r,bar+28},p.font->caption,
+            !card.active && tone!=qb::QuotaTone::Normal?quotaColor(p,true):muted);
     }
 };
 }

@@ -6,6 +6,7 @@
 #include "popup_menu.h"
 #include "account_form.h"
 #include "tray_meter.h"
+#include "windows_material.h"
 #include "tray_position.h"
 #include "dashboard.h"
 #include "demo_cost.h"
@@ -145,7 +146,7 @@ struct Account {
     }
     void readCosts(bool demo) {
         if (profile.tab()!=0 || scanning.joinable()) return;
-        if (demo) { costs=qb::demoCosts(); return; }
+        if (demo) { costs=qb::demoCosts(true); return; }
         Str home=profile.home;
         if (home.empty()) home=qb::env(L"CODEX_HOME");
         if (home.empty()) home=qb::env(L"USERPROFILE")+L"\\.codex";
@@ -196,20 +197,20 @@ struct Account {
                     else {
                         auto t=std::time(nullptr);
                         if (profile.provider==L"claude")
-                            pendingData={{{"5 小时",72,t+4560,"",300},{"每周",48,t+350000,"",10080}},"Max"};
-                        else pendingData.metrics={{"账户余额",-1,0,"¥ 36.50"}};
+                            pendingData={{{"5 小时",79.9,t+4560,"",300},{"每周",32.5,t+350000,"",10080}},"Max"};
+                        else pendingData.metrics={{"账户余额",-1,0,"¥ 325"}};
                     }
                 } else if (demo) {
                     auto t=std::time(nullptr);
-                    pending.groups={{profile.google()?"Gemini Models":"",{{72.0-index*17,t+7260},{48.0+index*8,t+298800}}}};
+                    pending.groups={{profile.google()?"Gemini Models":"",{{32.5,t+7260},{79.9,t+298800}}}};
                     if (index==0) {
                         auto& u=pending.groups.front().usage;
-                        u={{},{56,t+604800-27249},nullptr,L"Pro"};
+                        u={{},{32.5,t+604800-27249},nullptr,L"Pro"};
                         u.subscription.expiresAt=1799884800;
                         u.subscription.dateOnly=true;
                     }
                     if (index==1) pending.groups.front().usage.plan=L"Plus";
-                    if (profile.google()) pending.groups.push_back({"Claude & GPT",{{25.0+index*10,t+600},{80,t+240000}}});
+                    if (profile.google()) pending.groups.push_back({"Claude & GPT",{{79.9,t+600},{32.5,t+240000}}});
                 } else if (login) {
                     auto error=qb::openAgy(profile,true);
                     pending.groups=qb::failure(error?error:L"请在官方 CLI 完成登录，然后刷新");
@@ -328,6 +329,7 @@ struct Panel final : Window {
     void PaintFurniture(const Painter&) override {}
     static LRESULT CALLBACK popupProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR) {
         if (m==WM_NCHITTEST) return HTCLIENT;
+        if (m==WM_SIZE && w!=SIZE_MINIMIZED) qb::clipPanel(h,LOWORD(l),HIWORD(l));
         if (m==WM_NCDESTROY) RemoveWindowSubclass(h,popupProc,id);
         return DefSubclassProc(h,m,w,l);
     }
@@ -336,6 +338,7 @@ struct Panel final : Window {
         return selected[0]?selected[0]:selected[1]?selected[1]:selected[3];
     }
 #include "panel_actions.inl"
+#include "winui_panel.inl"
     static Str providerKey(const qb::Profile& p) {
         if (p.imported) return L"report:"+p.provider;
         if (p.extra()) return p.provider;
@@ -451,6 +454,12 @@ struct Panel final : Window {
         showCommand=SW_HIDE;
         onInput=[this](UINT m,WPARAM w,LPARAM l) {
             if (captureKey(m,w)) return true;
+            // Micula consumes WM_SETTINGCHANGE before OnAppMessage. The shell
+            // may change colour even while our panel uses a fixed theme.
+            if (m==WM_SETTINGCHANGE && icon.hWnd) {
+                ReloadTheme();
+                if (tray) updateTray();
+            }
             if (m==WM_SETTINGCHANGE && w==SPI_SETWORKAREA && IsWindowVisible(hwnd) && !closing) position();
             if (editor && editor->visible && m==WM_KEYDOWN && w==VK_RETURN &&
                 (focused==form->name || focused==form->key)) {
@@ -462,13 +471,13 @@ struct Panel final : Window {
             if (choices.TakeInput(m,w,l)) return true;
             return m==WM_KEYDOWN && (w==VK_LEFT || w==VK_RIGHT || w==VK_F5);
         };
-        backdrop=kDwmBackdropAcrylic;
+        backdrop=kDwmBackdropMainWindow;
         SetCaptionButtons({});
         content=std::make_unique<Glass>();
         content->host=this;
         auto stack=new StackLayout();
         stack->padX=menu_ui::edge;
-        stack->padY=4;
+        stack->padY=8;
         stack->gaps=false;
         auto pages=new StackLayout();
         pages->padX=0;
@@ -496,14 +505,14 @@ struct Panel final : Window {
         summaryPage->Add(new menu_ui::Divider());
         heading=summaryPage->Add(new HeadingRow([this](MenuSource source){ menu(Mode::Switch,source); },[this]{ refresh(true,service==2?nullptr:current()); }));
         heading->back=[this]{select(2);};
-        summaryPage->Add(new menu_ui::Divider());
+        summaryPage->Add(new menu_ui::Divider(false));
         list=summaryPage->Add(new QuotaCard());
         column=new AccountColumn();
         column->padX=0;
-        column->padY=7;
+        column->padY=10;
         column->gaps=false;
         list->content->SetLayout(column);
-        summaryPage->Add(new menu_ui::Divider());
+        summaryPage->Add(new menu_ui::Divider(false));
         quickAgy=summaryPage->Add(new menu_ui::Item(L"使用当前 Antigravity 登录…",Symbol::Key,[this]{ menu(Mode::CurrentAgy); }));
         addButton=summaryPage->Add(new PopupItem(L"添加账号…",Symbol::Key,[this](MenuSource source){ menu(Mode::Add,source); }));
         dashboard=summaryPage->Add(new menu_ui::Item(L"用量仪表盘",Symbol::Chart,[this]{
@@ -619,6 +628,7 @@ struct Panel final : Window {
                 auto n=account->bars(hideClaude).five.remaining;
                 if (n>=0) tab->value=used?100-n:n;
             }
+            tab->low=tab->value>=0 && (used?100-tab->value:tab->value)<=10;
             tab->Invalidate();
         }
         bool overview=service==2;
@@ -698,7 +708,7 @@ struct Panel final : Window {
                         if (overview) line(title+L"   ·   "+percent(used?100-metric.remaining:metric.remaining));
                         else {
                             auto meter=list->Add(new menu_ui::Meter(*list,shortName(title,191),{metric.remaining,metric.reset},
-                                metric.paceMinutes(),false,used,clockTime,workdays));
+                                metric.paceMinutes(),used,clockTime,workdays));
                             meter->bind({metric.label+std::to_string(idx++),metric.minutes==10080},clockTime);
                             auto old=previous.find(meter->key);
                             if (old!=previous.end()) {meter->fill=old->second;meter->fill.To(float(meter->value));}
@@ -737,7 +747,7 @@ struct Panel final : Window {
                 if (overview) continue;
                 g.usage.eachWindow([&](qb::Period period,qb::WindowData w) {
                     auto m=list->Add(new menu_ui::Meter(*list,period.label,w,period.weekly?10080:300,
-                        account->profile.google(),used,clockTime,workdays,service==0?&account->history:nullptr));
+                        used,clockTime,workdays,service==0?&account->history:nullptr));
                     m->bind({g.name,period.weekly},clockTime);
                     auto old=previous.find(m->key);
                     if (old!=previous.end()) {
@@ -1032,12 +1042,15 @@ struct Panel final : Window {
         describe(active);
         for (auto& a:accounts) if (a.get()!=active) describe(a.get());
         HICON previous=dynamicIcon;
-        dynamicIcon=qb::trayMeter(activeUsage,used);
+        RECT location{};
+        auto dpi=trayRect(location)?dpiapi::ForPoint(qb::iconCenter(location)):GetDpiForWindow(hwnd);
+        dynamicIcon=qb::trayMeter(activeUsage,used,dpi);
         icon.hIcon=dynamicIcon?dynamicIcon:original;
         wcsncpy_s(icon.szTip,tip.c_str(),_TRUNCATE);
         tray=(tray && Shell_NotifyIconW(NIM_MODIFY,&icon)) || Shell_NotifyIconW(NIM_ADD,&icon);
         if (previous) DestroyIcon(previous);
-        if (!tray && !IsWindowVisible(hwnd)) show();
+        if (winui) publish();
+        if (!winui && !tray && !IsWindowVisible(hwnd)) show();
         else if (IsWindowVisible(hwnd) && !closing) position();
     }
     void syncViewer(qb::Pool pool) {
@@ -1113,6 +1126,7 @@ struct Panel final : Window {
             ++i;
         }
         render();
+        if (winui) publish();
         if (IsWindowVisible(hwnd)) position();
     }
     void start(HICON image) {
@@ -1123,6 +1137,9 @@ struct Panel final : Window {
         SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
         const DWORD round=2; // DWMWCP_ROUND
         DwmSetWindowAttribute(hwnd,33,&round,sizeof round);
+        const DWORD noBorder=0xFFFFFFFE; // DWMWA_COLOR_NONE
+        DwmSetWindowAttribute(hwnd,34,&noBorder,sizeof noBorder);
+        applyMaterial();
         icon.cbSize=sizeof icon;
         icon.hWnd=hwnd;
         icon.uID=1;
@@ -1233,8 +1250,12 @@ struct Panel final : Window {
         reveal.To(0);
         Invalidate();
     }
+    void applyMaterial() {
+        if (!micaActive) micaActive=qb::legacyMaterial(hwnd,CurrentPalette().dark);
+    }
     void ReloadTheme() override {
         Window::ReloadTheme();
+        applyMaterial();
         for (auto menu:{&choices,&trayChoices}) {
             if (menu->Shown()) menu->Invalidate();
             if (menu->SubShown()) menu->sub->Invalidate();
@@ -1541,7 +1562,10 @@ struct Panel final : Window {
     }
     void command(int id,int choice=0,int slot=-1) {
         menuOpen=true;
-        if (id==1) show();
+        if (id==1) {
+            if (winui) sendHost("show");
+            else show();
+        }
         if (id==2) refresh();
         if (id==3) { menuOpen=false; quit(); return; }
         if (id==4 || id==5) {
@@ -1620,11 +1644,12 @@ struct Panel final : Window {
         if (m==retryMessage) {if (service!=2 && current()) refresh(true,current());return true;}
         if (m==WM_HOTKEY && w==WPARAM(hotkeyId) && !capturing) {
             choices.Close(); trayChoices.Close();
+            if (winui) { sendHost("toggle"); return true; }
             if (!closing && IsWindowVisible(hwnd)) dismiss();
             else { captureAnchor(false); show(); }
             return true;
         }
-        if (systemTheme && (m==WM_THEMECHANGED || m==WM_SETTINGCHANGE || m==WM_SYSCOLORCHANGE)) {
+        if (m==WM_THEMECHANGED || m==WM_SYSCOLORCHANGE || m==WM_DISPLAYCHANGE) {
             ReloadTheme();
             if (tray) updateTray();
         }
@@ -1645,6 +1670,10 @@ struct Panel final : Window {
         if (m==WM_DISPLAYCHANGE && IsWindowVisible(hwnd)) position();
         if (m==taskbar && taskbar && icon.hWnd) { tray=false; updateTray(); return true; }
         if (m==WM_TIMER && w==tick) {
+            if (winui) {
+                readHost();
+                if (quitting) return true;
+            }
             if (closing && !Visible()) hideNow();
             auto now=GetTickCount64();
             std::erase_if(retiring,[](auto& a){
@@ -1671,6 +1700,7 @@ struct Panel final : Window {
             if (changed) updateTray();
             else refreshState();
             if (now>=redraw) {
+                if (winui && !changed) publish();
                 if (IsWindowVisible(hwnd)) {
                     updateSubtitle();
                     bool resized=false;
@@ -1686,6 +1716,7 @@ struct Panel final : Window {
         if (l==WM_LBUTTONUP || l==WM_RBUTTONUP) captureAnchor(true);
         if (l==WM_LBUTTONUP) {
             choices.Close(); trayChoices.Close();
+            if (winui) { sendHost("toggle"); return true; }
             if (!closing && IsWindowVisible(hwnd)) dismiss();
             else if (GetTickCount64()>=ignoreClickUntil) show();
             ignoreClickUntil=0;
@@ -1701,18 +1732,22 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int) {
         if (!command.starts_with(qb::callbackArg)) return 1;
         return qb::statusLineMain(args+wcslen(qb::callbackArg));
     }
-    bool demo=wcscmp(args,L"--demo")==0;
+    bool host=command==L"--winui" || command==L"--winui --demo";
+    bool demo=command==L"--demo" || command==L"--winui --demo";
+    if (host && (GetFileType(GetStdHandle(STD_INPUT_HANDLE))!=FILE_TYPE_PIPE ||
+                 GetFileType(GetStdHandle(STD_OUTPUT_HANDLE))!=FILE_TYPE_PIPE)) return 1;
     HANDLE lock=CreateMutexW(nullptr,FALSE,demo?L"Local\\QuotaBar.Demo":L"Local\\QuotaBar.Live");
     if (!lock || GetLastError()==ERROR_ALREADY_EXISTS) return 0;
     HICON image=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));
     int code=1;
     {
         Panel panel;
+        panel.winui=host;
         panel.demo=demo;
         panel.build();
         if (panel.Create(panelWidth,200,false,image)) {
             panel.start(image);
-            if (demo) panel.show();
+            if (demo && !host) panel.show();
             code=panel.Run();
         }
     }

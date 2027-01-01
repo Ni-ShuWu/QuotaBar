@@ -1,8 +1,41 @@
 # QuotaBar for Windows
 
-QuotaBar 在 Windows 11 x64 上使用 C++20 和 Micula。便携版只有一个可执行文件，无需 WebView2、WSL 或 .NET。使用 Antigravity CLI 查询时还需安装官方 `agy.exe`。
+Windows 有 WinUI 3 和 C++ 单文件两种入口。便携版使用 C++20 和 Micula，无需 WebView2、WSL 或 .NET。使用 Antigravity CLI 查询时还需安装官方 `agy.exe`。
+
+## WinUI 3 版
+
+### 单文件启动
+
+Windows 10/11 x64 用户只需复制 `dist\QuotaBar.exe` 并双击。默认启动正常账号模式，运行 `.\QuotaBar.exe --demo` 可查看离线演示。首次打开会自动把 WinUI 运行库、界面资源和托盘程序解压到 `%LOCALAPPDATA%\QuotaBar\WinUI\` 下按版本区分的目录，后续启动复用该目录。无需注册 MSIX 或开启开发者模式。启用了 statusLine 回调时，请保留回调所用的缓存目录。
+
+从源码构建需要 Visual Studio C++ 桌面工具、Windows SDK、CMake、.NET 11 SDK 和 PowerShell 7。在仓库根目录执行以下命令。
+
+```powershell
+cmake -S . -B build -A x64
+pwsh -File tools/portable.ps1
+```
+
+### 本地部署 MSIX 开发版
+
+在 Windows 10 或 11 x64 上，从仓库根目录执行下列命令。需要 Visual Studio C++ 桌面工具、Windows SDK、CMake、.NET 11 SDK、WinApp CLI 0.7+ 和用于本地部署的开发者模式。
+
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config MinSizeRel --target QuotaBarWinUI
+Set-Location src/QuotaBar.WinUI
+winapp run . --aot -c Release --arch x64 --devtools off --detach -- --demo
+```
+
+去掉末尾的 `-- --demo` 即可正常启动。Release 使用 Native AOT 预编译，调试时可去掉 `--aot -c Release`。WinUI 项目会把上一步生成的 `build/MinSizeRel/QuotaBar.exe` 一起打包。使用自定义构建目录时可通过 MSBuild 属性 `NativePath` 指定文件。请先退出相同模式的便携版，避免重复运行。
+
+- Windows 10 使用桌面亚克力，Windows 11 优先使用云母。关闭透明效果、远程桌面或系统不支持时，背景可能显示为纯色。
+- 点击列表账号切换详情。任务栏按钮显示当前账号第一个百分比指标，无百分比或刷新失败时清除进度。剩余量不超过 10% 时，主窗口显示红色进度和文字提醒。详细面板还会根据消耗速度提前标红。图钉单独固定通知区域的读数。
+- 左键点击托盘图标或按已配置的快捷键显示、收起窗口。关闭窗口后继续在托盘运行。选择「… → 退出 QuotaBar」结束程序。
+- 通过「详细面板与设置」打开原有面板，管理账号、查看费用或更改外观。WinUI 通过匿名管道接收显示数据，账号查询、登录和定时刷新由同一个 C++ 进程负责。
 
 ## 启动与托盘
+
+以下说明适用于单文件版及 WinUI 版的「详细面板与设置」。
 
 打开[最新正式版](https://github.com/Pimeng/QuotaBar/releases/latest)，在 **Assets** 中下载以 `-windows-x64.exe` 结尾的文件，保存到固定目录后双击运行。要试用尚未发布的改动，请参阅[开发版下载](../README.md#开发版下载)。
 
@@ -13,6 +46,8 @@ QuotaBar 在 Windows 11 x64 上使用 C++20 和 Micula。便携版只有一个�
 ```
 
 演示会展开一次面板，使用两组 Codex、两组 Antigravity 以及 Claude 和 DeepSeek 模拟数据，其中首个账号只有周额度。不读取登录文件、不启动 CLI、不联网。退出演示后双击程序，即可查看本机账号。
+
+Windows 演示固定使用 32.5% 和 79.9% 的剩余额度，费用、Token 和余额采用 325 或 799 测试排版，各周期独立展示。切换为已用额度时显示对应的补数。
 
 - 正常启动后常驻 Windows 通知区域。左键打开额度面板，右键打开快捷菜单。点击常显图标时，面板和菜单贴齐任务栏。点击隐藏区图标时，两者在该图标正上方展开，底边贴齐系统浮窗顶边，靠近屏幕边缘时横向调整以免出界。QuotaBar 不会主动关闭系统浮窗。刷新或切换标签时保持对齐。再次点击、点击面板外或按 Esc 收起。
 - 顶部前三个标签可以分别选择供应商。左键查看额度，右键更换该位置的供应商。空标签也可以左键选择平台。如果供应商已在另一个标签上显示，两个标签会交换位置。排列会自动保存，第四个标签固定为「总览」。按左右方向键可以切换标签。

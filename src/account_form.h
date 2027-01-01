@@ -13,9 +13,9 @@ struct AccountField : TextBox {
     }
     void Paint(const Painter& p) override {
         auto pal=*p.pal;
-        const auto frame=pal.dark?Rgb(0x0C0D20,.36f):Rgb(0xffffff,.76f);
+        const auto frame=pal.controlBg;
         p.FillRound(rect,7,frame);
-        p.StrokeRound(rect,7,focus?Rgb(pal.dark?0x85B6FF:0x2869DE):
+        p.StrokeRound(rect,7,focus?pal.accent:
                       Fade(pal.textPrimary,.16f+.16f*hoverT),focus?1.5f:1.f);
         pal.controlBg=pal.controlBgHover=pal.controlBgInput=pal.controlStroke=pal.controlStrokeBottom=Rgb(0,0.f);
         pal.textDisabled=Fade(pal.textPrimary,.54f);
@@ -95,12 +95,12 @@ struct FormButton final : Button {
         auto fg=p.pal->textPrimary;
         float rad=role==Method?6:8;
         if (role==Submit) {
-            p.FillRound(rect,rad,Mix(Mix(blue(),Rgb(0x5693FF),hoverT),Rgb(0x2459BD),pressT));
-            fg=Rgb(0xffffff);
+            p.FillRound(rect,rad,Mix(Mix(p.pal->accent,p.pal->accentHover,hoverT),p.pal->accentPressed,pressT));
+            fg=p.pal->accentText;
         } else if (role==Cancel) {
             p.FillRound(rect,rad,Fade(fg,.085f+.06f*hoverT+.08f*pressT));
             p.StrokeRound(rect,rad,Fade(fg,.10f));
-        } else if (chosen) fg=Rgb(0xffffff);
+        } else if (chosen) fg=p.pal->accentText;
         else {
             p.FillRound(rect,rad,Fade(fg,.07f*hoverT+.08f*pressT));
             fg=Fade(fg,.77f+.23f*hoverT);
@@ -226,10 +226,10 @@ struct AccountForm final : View {
         line(qb::utf16(setup.spec->host),28,p.font->caption,muted,60);
         line(L"授权方式",124,p.font->body,Fade(fg,.88f));
         float y=t+methodsTop;
-        p.FillRound({l,y,r,y+36},8,p.pal->dark?Rgb(0x0B0D20,.34f):Rgb(0xffffff,.52f));
+        p.FillRound({l,y,r,y+36},8,p.pal->controlBg);
         p.StrokeRound({l,y,r,y+36},8,Fade(fg,.1f));
         float x=l+3+slot.value*segmentWidth();
-        p.FillRound({x,y+3,x+segmentWidth(),y+33},6,blue());
+        p.FillRound({x,y+3,x+segmentWidth(),y+33},6,p.pal->accent);
         if (manual->chosen) {
             p.Text(glyph::kShield,{l,t+detailsTop+39,l+16,t+detailsTop+58},p.font->iconSmall,muted);
             line(L"密钥保存在 Windows 凭据管理器中",detailsTop+39,p.font->caption,muted,17);
@@ -246,7 +246,7 @@ struct AccountForm final : View {
                 note=L"随桌面端切换账号和续期，无需填写密钥";
             }
             if (local->chosen && detected) {
-                auto ok=Rgb(p.pal->dark?0x7CE4AB:0x146D43);
+                auto ok=p.pal->accent;
                 p.FillEllipse(l+7,t+detailsTop+10,7,7,Fade(ok,.18f));
                 p.Text(glyph::kCheck,{l+2,t+detailsTop+1,l+16,t+detailsTop+20},p.font->iconSmall,ok);
                 line(title,detailsTop,p.font->body,fg,21);
